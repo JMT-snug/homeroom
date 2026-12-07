@@ -7,7 +7,7 @@ let tokenCache = null;
 
 async function aiToken(){
   if(tokenCache) return tokenCache;
-  const s = await getDoc(secretRef());               // 교사만 읽을 수 있는 문서
+  const s = await getDoc(secretRef());               // config/ai — 교사만 읽을 수 있는 문서
   const t = s.exists() ? (s.data().token || '') : '';
   if(!t) throw new Error('공유 토큰이 없습니다. README 의 "Apps Script 배포" 6단계를 끝내주세요.');
   tokenCache = t;

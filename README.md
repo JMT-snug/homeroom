@@ -51,7 +51,8 @@ Firebase 콘솔 → Firestore → 규칙 탭 → `firestore.rules` 내용 전체
    · 실행 계정: **나**  · 액세스 권한: **모든 사용자** → 배포
 5. 나온 `.../exec` 주소를 `assets/config.js` 의 `AI_ENDPOINT` 에 붙여넣기
 6. Firestore 콘솔에서 문서 하나 만들기
-   경로 `classes / 2026-1-2 / secrets / ai`, 필드 `token` (문자열) = 3번의 `SHARED_TOKEN` 과 **같은 값**
+   경로 `config / ai` (루트 컬렉션), 필드 `token` (문자열) = 3번의 `SHARED_TOKEN` 과 **같은 값**
+   학급 밖에 두었으므로 학년이 바뀌어도 이 문서는 그대로 씁니다.
 
 > **왜 이렇게 하나요?** GitHub Pages는 누구나 소스를 볼 수 있어서 페이지에 API 키를 두면 그대로 털립니다.
 > 키는 Apps Script 서버에만 두고, 웹앱 주소를 아는 사람이 함부로 쓰지 못하도록
@@ -96,6 +97,27 @@ node tools/serve.mjs
 
 **생기부를 쓸 때** — 학급 이벤트에서 영역을 `자율`/`진로`로 둔 행사를 만들고 기록을 쌓아두면,
 생기부 자료 페이지에서 학생별로 저절로 모입니다. 초안은 읽고 반드시 고쳐 쓰세요.
+
+---
+
+## 내년에 새 학급으로 넘어갈 때
+
+한 해가 끝나면 다음 세 가지만 하면 됩니다. Firebase · GitHub · Apps Script · 토큰은 손대지 않습니다.
+
+1. `assets/config.js` 에서 세 줄을 고칩니다.
+   ```js
+   export const CLASS_ID    = '2027-3-1';   // 새 학년-반
+   export const CLASS_TITLE = '3학년 1반';
+   export const SCHOOL_YEAR = 2027;
+   ```
+2. 커밋하고 푸시합니다. 1~2분 뒤 같은 주소에 반영됩니다.
+3. 학생 등록에서 새 명단을 넣습니다.
+
+올해 자료는 `classes/2026-1-2` 아래에 그대로 남습니다. `CLASS_ID` 를 되돌리면 다시 보입니다.
+생기부를 쓰려고 작년 기록을 봐야 할 때 쓸모가 있으니 지우지 마세요.
+
+보안 규칙은 `{classId}` 로 모든 학급에 적용되므로 다시 게시할 필요가 없습니다.
+담임이 바뀌어 교사 계정이 달라질 때만 `config.js` 와 `firestore.rules` 를 함께 고치고 규칙을 다시 게시하세요.
 
 ---
 
