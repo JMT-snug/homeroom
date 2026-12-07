@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>자리 배치 · 학급 관리 시스템</title>
+<link rel="stylesheet" href="assets/app.css">
+<style>
+.board{max-width:420px;margin:0 auto 6px;text-align:center;background:var(--surface2);border:1px dashed var(--border2);
+  border-radius:12px;padding:9px;font-size:12px;font-weight:700;color:var(--muted);letter-spacing:4px;}
+.room{display:flex;gap:28px;justify-content:center;flex-wrap:wrap;padding:20px 6px 6px;}
+.block{text-align:center;}
+.block-label{font-size:11px;font-weight:900;letter-spacing:1px;color:var(--dim);margin-bottom:8px;}
+.seatgrid{display:grid;gap:8px;}
+.seat{width:86px;height:64px;border-radius:12px;border:1px solid var(--border2);background:var(--surface2);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;transition:all .15s;
+  font-family:'Noto Sans KR',sans-serif;color:var(--text);padding:4px;}
+.seat .nm{font-size:13px;font-weight:700;line-height:1.2;}
+.seat .no{font-size:10.5px;color:var(--dim);}
+.seat.empty .nm{color:var(--dim);font-weight:400;font-size:12px;}
+.seat.taken{background:rgba(99,102,241,.18);border-color:rgba(129,140,248,.5);}
+.seat.mine{background:rgba(52,211,153,.2);border-color:#34D399;}
+.seat.off{background:repeating-linear-gradient(45deg,rgba(255,255,255,.04) 0 6px,transparent 6px 12px);
+  color:var(--dim);opacity:.5;}
+.seat.clickable{cursor:pointer;}
+.seat.clickable:hover{border-color:var(--glow);transform:translateY(-2px);}
+.seat.movesrc{outline:2px solid var(--accent);outline-offset:2px;}
+.countdown{font-family:'Gmarket Sans',sans-serif;font-size:26px;font-weight:700;color:var(--accent);letter-spacing:1px;}
+.notice{border-radius:var(--radius);padding:16px 18px;margin-bottom:16px;border:1px solid var(--border2);
+  background:var(--surface);text-align:center;}
+.sheet .blocks{display:flex;gap:6mm;justify-content:center;}
+.sheet .blocks table{width:auto;}
+</style>
+</head>
+<body>
+<div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
+
+<script type="module">
+import { CLASS_TITLE } from './assets/config.js';
+import { boot, doSignOut } from './assets/auth.js';
+import { db, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, runTransaction, writeBatch,
+         monthRef, seatsCol, seatRef, claimsCol, claimRef, loadStudents, nowIso, saveErr }
+  from './assets/db.js';
+import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
+         copyText, printSheet, loadingHtml, ymLabel, ymFromQuery, seatLabel, $, $$, on }
+  from './assets/ui.js';
+
+const DEFAULT = { blocks:2, rows:4, cols:2, mode:'closed', openAt:'', closeAt:'', published:false, disabled:[] };
+const MAX_BLOCKS = 4, MAX_ROWS = 8, MAX_COLS = 4;
+const STATE_LABEL = { open:'선택 진행 중', before:'선택 대기 중', after:'선택 마감', closed:'선택 닫힘' };
+
+const ym = ymFromQuery();
+let ctx = null, cfg = { ...DEFAULT }, seats = {}, students = [], myClaim = null;
+let unsubCfg = null, unsubSeats = null, tick = null, moveFrom = null, busy = false, lastState = null;
+
+// ── 좌석 계산 ───────────────────────────────────────────────
+const sid = (b,r,c) => `${b}-${r}-${c}`;
+const isOff = id => (cfg.disabled || []).includes(id);
+function allSeatIds(){
+  const out = [];
+  for(let b = 1; b <= cfg.blocks; b++)
+    for(let r = 1; r <= cfg.rows; r++)
+      for(let c = 1; c <= cfg.cols; c++) out.push(sid(b,r,c));
+  return out;
+}
+const usable = () => allSeatIds().filter(id => !isOff(id));
+const takenCount = () => Object.keys(seats).length;
+
+const parseLocal = s => (s && s.length >= 16) ? new Date(s) : null;
+function state(){
+  if(cfg.mode === 'open') return 'open';
+  if(cfg.mode !== 'scheduled') return 'closed';
+  const now = new Date(), o = parseLocal(cfg.openAt), c = parseLocal(cfg.closeAt);
+  if(o && now < o) return 'before';
+  if(c && now > c) return 'after';
+  return 'open';
+}
+function fmtLeft(ms){
+  if(ms < 0) ms = 0;
+  const s = Math.floor(ms/1000), d = Math.floor(s/86400), h = Math.floor(s%86400/3600),
+        m = Math.floor(s%3600/60), x = s%60;
+  if(d) return `${d}일 ${h}시간`;
+  if(h) return `${h}:${String(m).padStart(2,'0')}:${String(x).padStart(2,'0')}`;
+  return `${m}:${String(x).padStart(2,'0')}`;
+}
+const fmtWhenLocal = s => { const d = parseLocal(s); return d ? d.toLocaleString('ko-KR',{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'}) : ''; };
+
+// ── 좌석 칸 ─────────────────────────────────────────────────
+function seatHtml(b,r,c){
+  const id = sid(b,r,c), s = seats[id], off = isOff(id);
+  const teacher = ctx.teacher;
+  const mine = !teacher && myClaim?.seatId === id;
+  const show = teacher || cfg.published || mine;
+  let cls = 'seat', inner;
+  if(off){ cls += ' off'; inner = '<div class="nm">사용 안 함</div>'; }
+  else if(s){
+    cls += mine ? ' taken mine' : ' taken';
+    inner = show
+      ? `<div class="nm">${esc(s.name)}</div><div class="no">${s.number}번${mine ? ' · 나' : ''}</div>`
+      : '<div class="nm">선택됨</div>';
+  }else{
+    cls += ' empty';
+    inner = `<div class="nm">빈 자리</div><div class="no">${seatLabel(id)}</div>`;
+  }
+  if(teacher) cls += ' clickable';
+  else if(!off && !s && state() === 'open' && !myClaim) cls += ' clickable';
+  if(moveFrom === id) cls += ' movesrc';
+  return `<button class="${cls}" data-seat="${id}" ${off && !teacher ? 'disabled' : ''}>${inner}</button>`;
+}
+function roomHtml(){
+  let blocks = '';
+  for(let b = 1; b <= cfg.blocks; b++){
+    let cells = '';
+    for(let r = 1; r <= cfg.rows; r++)
+      for(let c = 1; c <= cfg.cols; c++) cells += seatHtml(b,r,c);
+    blocks += `<div class="block"><div class="block-label">${b}분단</div>
+      <div class="seatgrid" style="grid-template-columns:repeat(${cfg.cols},auto)">${cells}</div></div>`;
+  }
+  return `<div class="board">교 탁</div><div class="room">${blocks}</div>`;
+}
+
+// ── 학생 동작 ───────────────────────────────────────────────
+async function studentPick(seatId){
+  if(busy) return;
+  const ok = await confirmBox({
+    title: seatLabel(seatId) + ' 로 할까요?',
+    message: '한 번 고르면 <b>바꿀 수 없습니다.</b> 정말 이 자리로 할까요?',
+    okLabel: '이 자리로 하기' });
+  if(!ok) return;
+  busy = true;
+  try{
+    await runTransaction(db, async tx => {
+      const cRef = claimRef(ym, ctx.student.id), sRef = seatRef(ym, seatId);
+      const cs = await tx.get(cRef);
+      if(cs.exists()) throw new Error('이미 자리를 골랐습니다.');
+      const ss = await tx.get(sRef);
+      if(ss.exists()) throw new Error('방금 다른 친구가 먼저 선택했어요.');
+      tx.set(sRef, { studentId:ctx.student.id, number:ctx.student.number, name:ctx.student.name,
+                     uid:ctx.user.uid, byTeacher:false, createdAt:nowIso() });
+      tx.set(cRef, { uid:ctx.user.uid, seatId, createdAt:nowIso() });
+    });
+    showToast(seatLabel(seatId) + ' 선택 완료 ✓');
+  }catch(e){ showToast(e.message?.includes('이미') || e.message?.includes('방금') ? e.message : saveErr(e)); }
+  busy = false;
+}
+
+// ── 교사 동작 ───────────────────────────────────────────────
+async function saveCfg(patch){
+  try{ await setDoc(monthRef(ym), { seating:{ ...cfg, ...patch } }, { merge:true }); }
+  catch(e){ showToast(saveErr(e)); }
+}
+async function setSeat(seatId, st){
+  try{
+    await setDoc(seatRef(ym, seatId), { studentId:st.id, number:st.number, name:st.name,
+      uid:st.uid || null, byTeacher:true, createdAt:nowIso() });
+    await setDoc(claimRef(ym, st.id), { uid:st.uid || null, seatId, createdAt:nowIso() });
+  }catch(e){ showToast(saveErr(e)); }
+}
+async function clearSeat(seatId){
+  const s = seats[seatId];
+  try{
+    await deleteDoc(seatRef(ym, seatId));
+    if(s?.studentId) await deleteDoc(claimRef(ym, s.studentId)).catch(() => {});
+  }catch(e){ showToast(saveErr(e)); }
+}
+
+function teacherSeatClick(seatId){
+  if(moveFrom){
+    const from = moveFrom; moveFrom = null;
+    if(from === seatId){ paint(); return; }
+    if(isOff(seatId)){ showToast('사용 안 함 자리로는 옮길 수 없습니다.'); paint(); return; }
+    const a = seats[from], b = seats[seatId];
+    (async () => {
+      try{
+        const batch = writeBatch(db);
+        batch.set(seatRef(ym, seatId), { ...a, createdAt:nowIso() });
+        if(b) batch.set(seatRef(ym, from), { ...b, createdAt:nowIso() });
+        else  batch.delete(seatRef(ym, from));
+        batch.set(claimRef(ym, a.studentId), { uid:a.uid || null, seatId, createdAt:nowIso() });
+        if(b) batch.set(claimRef(ym, b.studentId), { uid:b.uid || null, seatId:from, createdAt:nowIso() });
+        await batch.commit();
+        showToast(b ? '두 자리를 맞바꿨습니다 ✓' : '자리를 옮겼습니다 ✓');
+      }catch(e){ showToast(saveErr(e)); }
+    })();
+    return;
+  }
+
+  const s = seats[seatId], off = isOff(seatId);
+  const seated = new Set(Object.values(seats).map(x => x.studentId));
+  const free = students.filter(st => !seated.has(st.id));
+
+  openModal(`
+    <div class="modal-title">${seatLabel(seatId)}</div>
+    <div class="modal-sub">${s ? `지금 <b>${esc(s.name)}</b>(${s.number}번) 가 앉아 있습니다.`
+      : off ? '사용하지 않는 자리입니다.' : '빈 자리입니다.'}</div>
+    ${!s && !off ? `<label class="field">학생 배정</label>
+      <select id="selStu"><option value="">— 학생 선택 —</option>
+        ${free.map(st => `<option value="${st.id}">${st.number}번 ${esc(st.name)}</option>`).join('')}
+      </select>
+      ${free.length ? '' : '<div class="small dim" style="margin-top:6px">배정할 수 있는 학생이 없습니다. 모두 자리가 있습니다.</div>'}` : ''}
+    <div class="modal-acts">
+      <button class="btn btn-ghost" id="mClose">닫기</button>
+      ${!s ? `<button class="btn btn-ghost" id="mOff">${off ? '다시 사용하기' : '사용 안 함으로'}</button>` : ''}
+      ${s ? '<button class="btn" id="mMove">자리 옮기기</button>' : ''}
+      ${s ? '<button class="btn btn-danger" id="mClear">비우기</button>' : ''}
+      ${!s && !off ? '<button class="btn btn-primary" id="mSet">배정</button>' : ''}
+    </div>`);
+
+  $('#mClose').onclick = closeModal;
+  if($('#mOff')) $('#mOff').onclick = async () => {
+    const list = new Set(cfg.disabled || []);
+    off ? list.delete(seatId) : list.add(seatId);
+    await saveCfg({ disabled:[...list] });
+    closeModal();
+  };
+  if($('#mMove')) $('#mMove').onclick = () => { moveFrom = seatId; closeModal(); showToast('옮길 자리를 누르세요. (학생이 있는 자리를 누르면 맞바꿉니다)'); paint(); };
+  if($('#mClear')) $('#mClear').onclick = async () => { await clearSeat(seatId); closeModal(); showToast('비웠습니다 ✓'); };
+  if($('#mSet')) $('#mSet').onclick = async () => {
+    const v = $('#selStu').value;
+    if(!v){ showToast('학생을 고르세요.'); return; }
+    await setSeat(seatId, students.find(st => st.id === v));
+    closeModal(); showToast('배정했습니다 ✓');
+  };
+}
+
+async function randomFill(){
+  const seated = new Set(Object.values(seats).map(x => x.studentId));
+  const left = students.filter(s => !seated.has(s.id));
+  const free = usable().filter(id => !seats[id]);
+  if(!left.length){ showToast('모든 학생이 이미 자리가 있습니다.'); return; }
+  if(!free.length){ showToast('남은 빈 자리가 없습니다.'); return; }
+  const n = Math.min(left.length, free.length);
+  const ok = await confirmBox({ title:'남은 학생을 무작위로 앉힐까요?',
+    message:`자리가 없는 ${left.length}명 중 <b>${n}명</b>을 빈 자리에 무작위로 배정합니다.<br>이미 앉아 있는 학생은 건드리지 않습니다.` });
+  if(!ok) return;
+  const shuffled = [...free].sort(() => Math.random() - 0.5);
+  try{
+    const batch = writeBatch(db);
+    for(let i = 0; i < n; i++){
+      const st = left[i], seatId = shuffled[i];
+      batch.set(seatRef(ym, seatId), { studentId:st.id, number:st.number, name:st.name,
+        uid:st.uid || null, byTeacher:true, createdAt:nowIso() });
+      batch.set(claimRef(ym, st.id), { uid:st.uid || null, seatId, createdAt:nowIso() });
+    }
+    await batch.commit();
+    showToast(`${n}명 배정했습니다 ✓`);
+  }catch(e){ showToast(saveErr(e)); }
+}
+
+async function clearAll(){
+  const ok = await confirmBox({ title:`${ymLabel(ym)} 자리를 모두 비울까요?`,
+    message:'이 달에 선택된 자리가 전부 지워집니다. 되돌릴 수 없습니다.', okLabel:'모두 비우기', danger:true });
+  if(!ok) return;
+  try{
+    const batch = writeBatch(db);
+    const ss = await getDocs(seatsCol(ym));
+    ss.docs.forEach(d => batch.delete(d.ref));
+    const cs = await getDocs(claimsCol(ym));
+    cs.docs.forEach(d => batch.delete(d.ref));
+    await batch.commit();
+    showToast('모두 비웠습니다 ✓');
+  }catch(e){ showToast(saveErr(e)); }
+}
+
+// ── 복사 / 인쇄 ─────────────────────────────────────────────
+function chartText(){
+  const lines = [`${CLASS_TITLE} ${ymLabel(ym)} 자리 배치`, '(교탁 쪽이 1줄)', ''];
+  for(let r = 1; r <= cfg.rows; r++){
+    const parts = [];
+    for(let b = 1; b <= cfg.blocks; b++){
+      const cells = [];
+      for(let c = 1; c <= cfg.cols; c++){
+        const id = sid(b,r,c);
+        cells.push(isOff(id) ? '[사용안함]' : (seats[id] ? `${seats[id].number} ${seats[id].name}` : '(빈자리)'));
+      }
+      parts.push(cells.join(' | '));
+    }
+    lines.push(`${r}줄   ` + parts.join('     ‖     '));
+  }
+  const left = usable().length - takenCount();
+  lines.push('', `전체 ${usable().length}석 · 선택 ${takenCount()}석 · 남음 ${left}석`);
+  return lines.join('\n');
+}
+
+function sheetHtml(withNumbers){
+  let blocks = '';
+  for(let b = 1; b <= cfg.blocks; b++){
+    let rows = '';
+    for(let r = 1; r <= cfg.rows; r++){
+      let tds = '';
+      for(let c = 1; c <= cfg.cols; c++){
+        const id = sid(b,r,c), s = seats[id];
+        tds += `<td style="width:26mm;height:14mm">${isOff(id) ? '<span style="color:#999">—</span>'
+          : s ? `${withNumbers ? s.number + '. ' : ''}${esc(s.name)}` : ''}</td>`;
+      }
+      rows += `<tr>${tds}</tr>`;
+    }
+    blocks += `<table><tr><th colspan="${cfg.cols}">${b}분단</th></tr>${rows}</table>`;
+  }
+  return `<div class="sheet">
+    <h2>${esc(CLASS_TITLE)} ${ymLabel(ym)} 자리 배치</h2>
+    <div class="sheet-sub">교탁 ▲ (위쪽이 앞)</div>
+    <div class="blocks">${blocks}</div>
+  </div>`;
+}
+
+// ── 그리기 ──────────────────────────────────────────────────
+function noticeHtml(){
+  const st = state();
+  if(ctx.teacher) return '';
+  if(myClaim){
+    return `<div class="notice" style="border-color:#34D399;background:rgba(52,211,153,.1)">
+      <div style="font-size:30px">🎉</div>
+      <div style="font-size:17px;font-weight:700;margin:6px 0">내 자리는 ${seatLabel(myClaim.seatId)}</div>
+      <div class="small muted">한 번 고른 자리는 바꿀 수 없어요. 바꿔야 한다면 선생님께 말씀드리세요.</div>
+    </div>`;
+  }
+  if(st === 'before'){
+    return `<div class="notice">
+      <div class="small muted" style="margin-bottom:6px">${esc(fmtWhenLocal(cfg.openAt))} 에 열립니다</div>
+      <div class="countdown" id="cd">—</div>
+      <div class="small muted" style="margin-top:6px">시간이 되면 이 화면이 저절로 바뀝니다.</div>
+    </div>`;
+  }
+  if(st === 'after')  return `<div class="notice"><div style="font-size:28px">🔒</div><div class="small muted" style="margin-top:6px">자리 선택이 마감되었습니다.</div></div>`;
+  if(st === 'closed') return `<div class="notice"><div style="font-size:28px">💤</div><div class="small muted" style="margin-top:6px">아직 자리 선택이 열리지 않았습니다.</div></div>`;
+  return `<div class="notice" style="border-color:rgba(129,140,248,.5)">
+    <div style="font-size:17px;font-weight:700">앉고 싶은 자리를 고르세요</div>
+    <div class="small muted" style="margin-top:6px">먼저 누른 사람이 가져갑니다. <b>한 번 고르면 바꿀 수 없어요.</b>
+      ${cfg.closeAt && cfg.mode === 'scheduled' ? `<br>마감: ${esc(fmtWhenLocal(cfg.closeAt))} (<span id="cd">—</span> 남음)` : ''}</div>
+  </div>`;
+}
+
+function teacherPanel(){
+  const st = state();
+  return `<div class="panel">
+    <div class="row">
+      <div style="width:88px"><label class="field">분단</label><input type="number" id="cBlocks" value="${cfg.blocks}" min="1" max="${MAX_BLOCKS}"></div>
+      <div style="width:88px"><label class="field">줄</label><input type="number" id="cRows" value="${cfg.rows}" min="1" max="${MAX_ROWS}"></div>
+      <div style="width:88px"><label class="field">한 줄 인원</label><input type="number" id="cCols" value="${cfg.cols}" min="1" max="${MAX_COLS}"></div>
+      <div style="width:150px"><label class="field">선택 방식</label>
+        <select id="cMode">
+          <option value="closed"${cfg.mode==='closed'?' selected':''}>닫힘</option>
+          <option value="open"${cfg.mode==='open'?' selected':''}>지금 열기</option>
+          <option value="scheduled"${cfg.mode==='scheduled'?' selected':''}>시간 예약</option>
+        </select></div>
+      <div style="width:200px"><label class="field">여는 시각</label><input type="datetime-local" id="cOpen" value="${cfg.openAt||''}" ${cfg.mode==='scheduled'?'':'disabled'}></div>
+      <div style="width:200px"><label class="field">마감 시각</label><input type="datetime-local" id="cClose" value="${cfg.closeAt||''}" ${cfg.mode==='scheduled'?'':'disabled'}></div>
+      <button class="btn btn-primary" id="bSaveCfg" style="margin-top:18px">설정 저장</button>
+    </div>
+    <div class="hr"></div>
+    <div class="row">
+      <label class="check${cfg.published?' on':''}" id="lblPub">
+        <input type="checkbox" id="cPub" ${cfg.published?'checked':''}> 학생에게 모든 이름 공개
+      </label>
+      <span class="small dim">꺼 두면 학생에게는 "선택됨"으로만 보입니다.</span>
+      <div class="grow"></div>
+      <button class="btn" id="bRandom">🎲 남은 학생 무작위</button>
+      <button class="btn btn-danger" id="bClearAll">전체 비우기</button>
+    </div>
+    <div class="hr"></div>
+    <div class="row">
+      <span class="pill ${st==='open'?'pill-ok':st==='closed'?'pill-off':'pill-warn'}">${STATE_LABEL[st]}</span>
+      <span class="small muted">${usable().length}석 중 <b>${takenCount()}석</b> 선택 · 남은 자리 ${usable().length - takenCount()}석
+        · 미착석 학생 ${Math.max(0, students.length - takenCount())}명</span>
+      <div class="grow"></div>
+      <select id="paperDir" style="width:auto"><option value="portrait">세로</option><option value="landscape">가로</option></select>
+      <button class="btn btn-ghost" id="bPrintName">🖨 이름만</button>
+      <button class="btn btn-ghost" id="bPrintNum">🖨 번호+이름</button>
+      <button class="btn btn-ghost" id="bCopyChart">자리표 복사</button>
+    </div>
+  </div>`;
+}
+
+function render(){
+  const t = ctx.teacher;
+  setApp(`
+    ${headerHtml({ title:'🪑 자리 배치', sub:`${CLASS_TITLE} · ${ymLabel(ym)}`, teacher:t, user:ctx.user, student:ctx.student })}
+    <div class="wrap">
+      <div class="row-between" style="margin-bottom:14px">
+        <div>
+          <div class="page-title" style="margin-bottom:2px">${ymLabel(ym)} 자리 배치</div>
+          <div class="small muted">월별 활동 → 자리 배치</div>
+        </div>
+        <a class="btn btn-ghost btn-sm" href="monthly.html?m=${ym}">‹ 월별 활동으로</a>
+      </div>
+      ${t ? teacherPanel() : noticeHtml()}
+      <div class="panel" style="margin-top:14px" id="roomWrap">${roomHtml()}</div>
+      ${t ? '<div class="small dim" style="margin-top:10px">자리를 누르면 배정 · 비우기 · 옮기기 · 사용 안 함을 고를 수 있습니다.</div>' : ''}
+    </div>`);
+  bindHeader(doSignOut);
+  bindRoom();
+  if(t) bindPanel();
+  startTick();
+}
+
+function paint(){
+  const w = document.getElementById('roomWrap');
+  if(!w){ render(); return; }
+  w.innerHTML = roomHtml();
+  bindRoom();
+  const st = state();
+  if(st !== lastState){ lastState = st; render(); return; }
+  if(ctx.teacher){
+    const info = document.querySelector('.panel .row:last-child .small');
+    if(info) info.innerHTML = `${usable().length}석 중 <b>${takenCount()}석</b> 선택 · 남은 자리 ${usable().length - takenCount()}석 · 미착석 학생 ${Math.max(0, students.length - takenCount())}명`;
+  }
+}
+
+function bindRoom(){
+  $$('[data-seat]').forEach(el => el.addEventListener('click', () => {
+    const id = el.dataset.seat;
+    if(ctx.teacher) return teacherSeatClick(id);
+    if(state() !== 'open'){ showToast('지금은 자리를 고를 수 없습니다.'); return; }
+    if(myClaim){ showToast('이미 자리를 골랐습니다.'); return; }
+    if(isOff(id) || seats[id]) return;
+    studentPick(id);
+  }));
+}
+
+function bindPanel(){
+  on('#cMode', 'change', () => {
+    const sched = $('#cMode').value === 'scheduled';
+    $('#cOpen').disabled = !sched; $('#cClose').disabled = !sched;
+  });
+  on('#bSaveCfg', 'click', async () => {
+    const blocks = Math.min(MAX_BLOCKS, Math.max(1, parseInt($('#cBlocks').value, 10) || 1));
+    const rows   = Math.min(MAX_ROWS,   Math.max(1, parseInt($('#cRows').value, 10) || 1));
+    const cols   = Math.min(MAX_COLS,   Math.max(1, parseInt($('#cCols').value, 10) || 1));
+    const mode   = $('#cMode').value;
+    const patch  = { blocks, rows, cols, mode,
+      openAt: mode === 'scheduled' ? $('#cOpen').value : '',
+      closeAt: mode === 'scheduled' ? $('#cClose').value : '' };
+    // 줄어든 배치 밖에 앉아 있는 학생이 있는지
+    const out = Object.keys(seats).filter(id => {
+      const [b,r,c] = id.split('-').map(Number);
+      return b > blocks || r > rows || c > cols;
+    });
+    if(out.length){
+      const ok = await confirmBox({ title:'배치 밖으로 밀려나는 자리가 있습니다',
+        message:`${out.length}명이 새 배치 밖에 앉게 됩니다. 그 자리는 <b>비워집니다.</b>`, okLabel:'그래도 저장', danger:true });
+      if(!ok) return;
+      for(const id of out) await clearSeat(id);
+    }
+    await saveCfg(patch);
+    showToast('설정을 저장했습니다 ✓');
+  });
+  on('#cPub', 'change', async e => { await saveCfg({ published:e.target.checked }); showToast(e.target.checked ? '학생에게 이름이 보입니다' : '이름을 가렸습니다'); });
+  on('#bRandom', 'click', randomFill);
+  on('#bClearAll', 'click', clearAll);
+  on('#bCopyChart', 'click', async () => showToast(await copyText(chartText()) ? '자리표를 복사했습니다 ✓' : '복사 실패'));
+  on('#bPrintName', 'click', () => printSheet(sheetHtml(false), $('#paperDir').value));
+  on('#bPrintNum',  'click', () => printSheet(sheetHtml(true),  $('#paperDir').value));
+}
+
+function startTick(){
+  clearInterval(tick);
+  tick = setInterval(() => {
+    const st = state();
+    if(st !== lastState){ lastState = st; render(); return; }
+    const el = document.getElementById('cd');
+    if(!el) return;
+    const target = st === 'before' ? parseLocal(cfg.openAt) : parseLocal(cfg.closeAt);
+    el.textContent = target ? fmtLeft(target - new Date()) : '—';
+  }, 1000);
+}
+
+// ── 시작 ────────────────────────────────────────────────────
+boot({ onReady: async c => {
+  ctx = c;
+  setApp(loadingHtml());
+  students = await loadStudents();
+  lastState = null;
+
+  unsubCfg = onSnapshot(monthRef(ym), snap => {
+    cfg = { ...DEFAULT, ...((snap.exists() && snap.data().seating) || {}) };
+    render();
+  }, e => showToast(saveErr(e)));
+
+  unsubSeats = onSnapshot(seatsCol(ym), snap => {
+    seats = {};
+    snap.docs.forEach(d => { seats[d.id] = d.data(); });
+    if(!ctx.teacher){
+      const mine = snap.docs.find(d => d.data().studentId === ctx.student.id);
+      myClaim = mine ? { seatId: mine.id } : null;
+    }
+    if(!document.querySelector('.modal-bg')) paint();
+  }, e => showToast(saveErr(e)));
+}});
+</script>
+</body>
+</html>

@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>학급 이벤트 · 학급 관리 시스템</title>
+<link rel="stylesheet" href="assets/app.css">
+<style>
+.ev{display:block;text-decoration:none;color:inherit;background:var(--surface);border:1px solid var(--border);
+  border-radius:16px;padding:18px 20px;margin-bottom:11px;cursor:pointer;transition:all .18s;}
+.ev:hover{border-color:var(--glow);background:var(--surface2);}
+.ev-head{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:6px;}
+.ev-title{font-family:'Gmarket Sans',sans-serif;font-size:17px;font-weight:700;}
+.area-자율{background:rgba(129,140,248,.18);color:#C7D2FE;}
+.area-진로{background:rgba(45,212,191,.16);color:#99F6E4;}
+.area-일반{background:rgba(255,255,255,.07);color:var(--muted);}
+.bar{height:5px;border-radius:999px;background:var(--surface3);overflow:hidden;margin-top:10px;}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--primary),var(--glow));}
+.rec-cell{max-width:340px;font-size:12.5px;color:var(--muted);line-height:1.65;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+</style>
+</head>
+<body>
+<div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
+
+<script type="module">
+import { boot, doSignOut } from './assets/auth.js';
+import { getDoc, getDocs, setDoc, deleteDoc, onSnapshot, eventsCol, eventRef,
+         evRecCol, evRecRef, evNoteCol, evNoteRef, loadStudents, nowIso, saveErr } from './assets/db.js';
+import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
+         loadingHtml, todayStr, fmtDateFull, $, $$, on } from './assets/ui.js';
+
+const AREAS = ['자율','진로','일반'];
+let ctx = null, students = [], events = [], unsub = null;
+let view = 'list', cur = null, recs = {}, notes = {}, onlyEmpty = false;
+
+// ── 행사 만들기 / 고치기 ────────────────────────────────────
+function openEventForm(ev){
+  const e = ev || { title:'', area:'자율', date:todayStr(), place:'', description:'', studentInput:true };
+  openModal(`
+    <div class="modal-title">${ev ? '행사 수정' : '새 행사 만들기'}</div>
+    <div class="modal-sub">영역을 <b>자율</b> 또는 <b>진로</b> 로 정해두면 생기부 자료에서 자동으로 그 항목에 모입니다.</div>
+    <div class="field-row">
+      <div style="flex:2"><label class="field">행사 이름</label><input type="text" id="eT" value="${esc(e.title)}" placeholder="예: 학급 자치회의, 진로 특강"></div>
+      <div style="max-width:120px"><label class="field">영역</label>
+        <select id="eA">${AREAS.map(a => `<option${a === e.area ? ' selected' : ''}>${a}</option>`).join('')}</select></div>
+    </div>
+    <div class="field-row" style="margin-top:10px">
+      <div><label class="field">날짜</label><input type="date" id="eD" value="${e.date}"></div>
+      <div><label class="field">장소 (선택)</label><input type="text" id="eP" value="${esc(e.place || '')}"></div>
+    </div>
+    <div style="margin-top:10px"><label class="field">설명 (선택)</label>
+      <textarea id="eDesc" style="min-height:80px" placeholder="어떤 활동이었는지 적어두면 생기부 초안에 함께 들어갑니다.">${esc(e.description || '')}</textarea></div>
+    <label class="check${e.studentInput ? ' on' : ''}" id="eSiL" style="margin-top:12px">
+      <input type="checkbox" id="eSi" ${e.studentInput ? 'checked' : ''}> 학생이 직접 소감을 쓸 수 있게 하기
+    </label>
+    <div class="modal-acts">
+      ${ev ? '<button class="btn btn-danger" id="eDel" style="margin-right:auto">삭제</button>' : ''}
+      <button class="btn btn-ghost" id="eCancel">취소</button>
+      <button class="btn btn-primary" id="eSave">저장</button>
+    </div>`);
+
+  $('#eSi').addEventListener('change', ee => $('#eSiL').classList.toggle('on', ee.target.checked));
+  $('#eCancel').onclick = closeModal;
+  if($('#eDel')) $('#eDel').onclick = async () => {
+    if(!await confirmBox({ title:`"${ev.title}" 행사를 지울까요?`,
+      message:'이 행사에 적힌 <b>학생 소감과 교사 관찰이 모두 사라집니다.</b>', okLabel:'삭제', danger:true })) return;
+    try{
+      for(const d of (await getDocs(evRecCol(ev.id))).docs)  await deleteDoc(d.ref);
+      for(const d of (await getDocs(evNoteCol(ev.id))).docs) await deleteDoc(d.ref);
+      await deleteDoc(eventRef(ev.id));
+      closeModal(); view = 'list'; showToast('삭제했습니다 ✓');
+    }catch(err){ showToast(saveErr(err)); }
+  };
+  $('#eSave').onclick = async () => {
+    const data = {
+      title: $('#eT').value.trim(), area: $('#eA').value, date: $('#eD').value,
+      place: $('#eP').value.trim(), description: $('#eDesc').value.trim(),
+      studentInput: $('#eSi').checked, updatedAt: nowIso(),
+    };
+    if(!data.title){ showToast('행사 이름을 적어주세요.'); return; }
+    try{
+      const id = ev?.id || `ev_${Date.now()}`;
+      if(!ev) data.createdAt = nowIso();
+      await setDoc(eventRef(id), data, { merge:true });
+      closeModal(); showToast('저장했습니다 ✓');
+    }catch(err){ showToast(saveErr(err)); }
+  };
+}
+
+// ── 상세 열기 ───────────────────────────────────────────────
+async function openEvent(id){
+  cur = events.find(e => e.id === id);
+  if(!cur) return;
+  setApp(loadingHtml());
+  recs = {}; notes = {};
+  if(ctx.teacher){
+    // 교사는 전체를 읽습니다
+    try{ (await getDocs(evRecCol(id))).docs.forEach(d => { recs[d.id] = d.data(); }); }catch(e){ console.warn(e); }
+    try{ (await getDocs(evNoteCol(id))).docs.forEach(d => { notes[d.id] = d.data(); }); }catch(e){ console.warn(e); }
+  }else{
+    // 학생은 보안 규칙상 자기 기록만 읽을 수 있습니다
+    try{ const d = await getDoc(evRecRef(id, ctx.student.id)); if(d.exists()) recs[ctx.student.id] = d.data(); }
+    catch(e){ console.warn(e); }
+  }
+  view = 'detail';
+  render();
+}
+
+function openRecord(st){
+  const r = recs[st.id] || {}, n = notes[st.id] || {};
+  openModal(`
+    <div class="modal-title">${st.number}번 ${esc(st.name)}</div>
+    <div class="modal-sub">${esc(cur.title)} · ${fmtDateFull(cur.date)}</div>
+    <label class="field">학생 소감</label>
+    <textarea id="rText" style="min-height:120px" placeholder="학생이 직접 쓰거나, 선생님이 대신 적을 수 있습니다.">${esc(r.text || '')}</textarea>
+    <div style="margin-top:12px"><label class="field">교사 관찰 <span class="dim">(학생에게 보이지 않습니다)</span></label>
+      <textarea id="nText" style="min-height:120px" placeholder="활동 중 보인 모습, 역할, 변화 등">${esc(n.text || '')}</textarea></div>
+    <div style="margin-top:10px"><label class="field">키워드 <span class="dim">(쉼표로 구분 · 생기부 초안의 힌트)</span></label>
+      <input type="text" id="nKey" value="${esc((n.keywords || []).join(', '))}" placeholder="예: 리더십, 경청, 끝까지 마무리"></div>
+    <div class="modal-acts">
+      <button class="btn btn-ghost" id="rCancel">취소</button>
+      <button class="btn btn-primary" id="rSave">저장</button>
+    </div>`, { large:true });
+
+  $('#rCancel').onclick = closeModal;
+  $('#rSave').onclick = async () => {
+    const text = $('#rText').value.trim();
+    const nText = $('#nText').value.trim();
+    const keywords = $('#nKey').value.split(',').map(x => x.trim()).filter(Boolean);
+    try{
+      await setDoc(evRecRef(cur.id, st.id), { uid: st.uid || null, text, updatedAt: nowIso() }, { merge:true });
+      await setDoc(evNoteRef(cur.id, st.id), { text:nText, keywords, updatedAt: nowIso() }, { merge:true });
+      recs[st.id] = { ...(recs[st.id] || {}), text };
+      notes[st.id] = { text:nText, keywords };
+      closeModal(); render(); showToast('저장했습니다 ✓');
+    }catch(e){ showToast(saveErr(e)); }
+  };
+}
+
+async function saveMyRecord(){
+  const text = $('#myText').value.trim();
+  try{
+    await setDoc(evRecRef(cur.id, ctx.student.id),
+      { uid: ctx.user.uid, text, updatedAt: nowIso() }, { merge:true });
+    recs[ctx.student.id] = { text };
+    showToast('저장했습니다 ✓');
+  }catch(e){ showToast(saveErr(e)); }
+}
+
+// ── 화면 ────────────────────────────────────────────────────
+function listHtml(){
+  const t = ctx.teacher;
+  if(!events.length)
+    return `<div class="empty"><span class="em">🎪</span>${t ? '아직 만든 행사가 없습니다. 오른쪽 위에서 새 행사를 만들어보세요.' : '아직 등록된 행사가 없습니다.'}</div>`;
+  const sorted = [...events].sort((a,b) => (b.date || '').localeCompare(a.date || ''));
+  return sorted.map(e => {
+    const done = e._done ?? null;
+    return `<div class="ev" data-ev="${e.id}">
+      <div class="ev-head">
+        <span class="pill area-${e.area}">${e.area}</span>
+        <span class="ev-title">${esc(e.title)}</span>
+        <div class="grow"></div>
+        <span class="small dim">${e.date ? fmtDateFull(e.date) : ''}</span>
+      </div>
+      ${e.description ? `<div class="small muted">${esc(e.description)}</div>` : ''}
+      ${e.place ? `<div class="tiny dim" style="margin-top:4px">${esc(e.place)}</div>` : ''}
+      ${!t && e.studentInput ? '<div class="tiny" style="margin-top:7px;color:#A5B4FC">소감을 쓸 수 있어요 →</div>' : ''}
+    </div>`;
+  }).join('');
+}
+
+function detailTeacherHtml(){
+  const rows = students.filter(s => !onlyEmpty || !(recs[s.id]?.text || notes[s.id]?.text));
+  const filled = students.filter(s => recs[s.id]?.text || notes[s.id]?.text).length;
+  const pct = students.length ? Math.round(filled / students.length * 100) : 0;
+  return `
+    <div class="panel" style="margin-bottom:14px">
+      <div class="row-between">
+        <div class="small muted">기록한 학생 <b style="color:var(--text)">${filled}</b> / ${students.length}명
+          <div class="bar" style="width:200px"><i style="width:${pct}%"></i></div></div>
+        <div class="row">
+          <label class="check${onlyEmpty ? ' on' : ''}" id="oeL"><input type="checkbox" id="oe" ${onlyEmpty ? 'checked' : ''}> 미작성만 보기</label>
+          <button class="btn btn-ghost btn-sm" id="bEdit">행사 수정</button>
+        </div>
+      </div>
+    </div>
+    <div class="panel" style="padding:4px 4px 0">
+      <table class="tbl">
+        <tr><th style="width:120px">학생</th><th>학생 소감</th><th>교사 관찰 · 키워드</th><th style="width:70px"></th></tr>
+        ${rows.map(s => `<tr>
+          <td class="num">${s.number}번 <span style="color:var(--text)">${esc(s.name)}</span></td>
+          <td><div class="rec-cell">${esc(recs[s.id]?.text || '') || '<span class="dim">—</span>'}</div></td>
+          <td><div class="rec-cell">${esc(notes[s.id]?.text || '') || '<span class="dim">—</span>'}</div>
+            ${(notes[s.id]?.keywords || []).length ? `<div style="margin-top:5px">${notes[s.id].keywords.map(k => `<span class="pill pill-info" style="margin-right:4px">${esc(k)}</span>`).join('')}</div>` : ''}</td>
+          <td style="text-align:right"><button class="btn btn-ghost btn-sm" data-rec="${s.id}">쓰기</button></td>
+        </tr>`).join('') || '<tr><td colspan="4"><div class="empty small">모든 학생의 기록이 있습니다 ✓</div></td></tr>'}
+      </table>
+    </div>`;
+}
+
+function detailStudentHtml(){
+  const mine = recs[ctx.student.id]?.text || '';
+  if(!cur.studentInput)
+    return `<div class="panel">
+      <div class="small muted" style="line-height:1.9">이 행사는 선생님이 기록하는 행사예요.${mine ? '<br>내가 쓴 소감은 아래에 있습니다.' : ''}</div>
+      ${mine ? `<div class="hr"></div><div style="white-space:pre-wrap;font-size:13.5px;line-height:1.85">${esc(mine)}</div>` : ''}
+    </div>`;
+  return `<div class="panel">
+    <label class="field">내 소감</label>
+    <textarea id="myText" style="min-height:180px" placeholder="이 활동에서 무엇을 했고, 무엇을 느꼈는지 자유롭게 적어보세요. 나중에 생활기록부를 쓸 때 선생님이 참고합니다.">${esc(mine)}</textarea>
+    <div class="row" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn btn-primary" id="bSaveMine">저장</button>
+    </div>
+  </div>`;
+}
+
+function render(){
+  const t = ctx.teacher;
+  const body = view === 'list' ? listHtml() : (t ? detailTeacherHtml() : detailStudentHtml());
+  const title = view === 'list' ? '학급 이벤트' : cur.title;
+
+  setApp(`
+    ${headerHtml({ title:'🎪 학급 이벤트', teacher:t, user:ctx.user, student:ctx.student })}
+    <div class="wrap">
+      <div class="row-between" style="margin-bottom:16px">
+        <div>
+          <div class="page-title" style="margin-bottom:3px">${esc(title)}</div>
+          <div class="small muted">${view === 'list'
+            ? '행사마다 학생 소감과 관찰을 모아 둡니다. 자율 · 진로 행사는 생기부 자료로 이어집니다.'
+            : `<span class="pill area-${cur.area}">${cur.area}</span> ${cur.date ? fmtDateFull(cur.date) : ''}${cur.place ? ' · ' + esc(cur.place) : ''}`}</div>
+          ${view === 'detail' && cur.description ? `<div class="small muted" style="margin-top:6px">${esc(cur.description)}</div>` : ''}
+        </div>
+        <div class="row">
+          ${view === 'detail' ? '<button class="btn btn-ghost btn-sm" id="bBack">‹ 목록</button>' : ''}
+          ${t && view === 'list' ? '<button class="btn btn-primary btn-sm" id="bNew">＋ 새 행사</button>' : ''}
+        </div>
+      </div>
+      ${body}
+    </div>`);
+
+  bindHeader(doSignOut);
+  on('#bBack', 'click', () => { view = 'list'; cur = null; render(); });
+  on('#bNew', 'click', () => openEventForm(null));
+  on('#bEdit', 'click', () => openEventForm(cur));
+  on('#oe', 'change', e => { onlyEmpty = e.target.checked; render(); });
+  on('#bSaveMine', 'click', saveMyRecord);
+  $$('[data-ev]').forEach(b => b.onclick = () => openEvent(b.dataset.ev));
+  $$('[data-rec]').forEach(b => b.onclick = () => openRecord(students.find(s => s.id === b.dataset.rec)));
+}
+
+boot({ onReady: async c => {
+  ctx = c;
+  setApp(loadingHtml());
+  students = await loadStudents();
+  unsub = onSnapshot(eventsCol(), snap => {
+    events = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+    if(view === 'detail' && cur) cur = events.find(e => e.id === cur.id) || null;
+    if(!cur) view = 'list';
+    if(!document.querySelector('.modal-bg')) render();
+  }, e => showToast(saveErr(e)));
+}});
+</script>
+</body>
+</html>

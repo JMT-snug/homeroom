@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>생기부 자료 · 학급 관리 시스템</title>
+<link rel="stylesheet" href="assets/app.css">
+<style>
+.layout{display:grid;grid-template-columns:212px 1fr;gap:18px;align-items:start;}
+@media (max-width:820px){ .layout{grid-template-columns:1fr;} .slist{max-height:190px;} }
+.slist{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:6px;overflow:auto;max-height:72vh;position:sticky;top:76px;}
+.sitem{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:none;color:var(--text);
+  padding:9px 11px;border-radius:9px;font-size:13px;font-family:'Noto Sans KR',sans-serif;}
+.sitem:hover{background:var(--surface2);}
+.sitem.on{background:rgba(99,102,241,.22);font-weight:700;}
+.sitem .n{color:var(--dim);font-size:11.5px;min-width:24px;}
+.sitem .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);margin-left:auto;}
+.src{border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:9px;background:var(--surface);}
+.src.off{opacity:.42;}
+.src-head{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;}
+.src-body{font-size:12.5px;line-height:1.8;color:var(--muted);white-space:pre-wrap;}
+.src-body b{color:var(--text);font-weight:700;}
+.draft{min-height:230px;font-size:14px;line-height:1.95;}
+.cc{font-size:12px;color:var(--muted);}
+</style>
+</head>
+<body>
+<div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
+
+<script type="module">
+import { boot, doSignOut } from './assets/auth.js';
+import { getDoc, getDocs, setDoc, query, where, eventsCol, evRecRef, evNoteRef,
+         logsCol, draftRef, loadStudents, nowIso, saveErr } from './assets/db.js';
+import { generateDraft } from './assets/ai.js';
+import { AI_READY } from './assets/config.js';
+import { setApp, esc, headerHtml, bindHeader, showToast, confirmBox, copyText,
+         loadingHtml, fmtDateFull, $, $$, on } from './assets/ui.js';
+
+const TABS = ['자율','진로','종합'];
+const DEFAULT_CHARS = { '자율':500, '진로':700, '종합':500 };
+const TONES = ['담백한 관찰 기록체','구체적 사례 중심','성장과 변화 중심'];
+
+let ctx = null, students = [], events = [];
+let cur = null, tab = '자율', sources = [], excluded = new Set(), draft = {}, drafting = false;
+
+// ── 자료 모으기 ─────────────────────────────────────────────
+async function gather(sid){
+  const items = [];
+  const evs = [...events].sort((a,b) => (a.date || '').localeCompare(b.date || ''));
+  for(const ev of evs){
+    if(ev.area === '일반') continue;
+    let r = null, n = null;
+    try{ const d = await getDoc(evRecRef(ev.id, sid));  if(d.exists()) r = d.data(); }catch{}
+    try{ const d = await getDoc(evNoteRef(ev.id, sid)); if(d.exists()) n = d.data(); }catch{}
+    const text = [r?.text, n?.text].filter(Boolean).join('\n');
+    if(!text && !(n?.keywords || []).length) continue;
+    items.push({
+      key: `ev_${ev.id}`, kind: ev.area, title: ev.title, date: ev.date,
+      desc: ev.description || '',
+      student: r?.text || '', teacher: n?.text || '', keywords: n?.keywords || [],
+      text,
+    });
+  }
+  let logs = [];
+  try{
+    const s = await getDocs(query(logsCol(), where('studentIds','array-contains',sid)));
+    logs = s.docs.map(d => ({ id:d.id, ...d.data() }))
+      .sort((a,b) => (a.date || '').localeCompare(b.date || ''));
+  }catch(e){ console.warn(e); }
+  for(const l of logs){
+    const who = [l.target?.student ? '학생' : '', l.target?.parent ? '학부모' : ''].filter(Boolean).join('·');
+    items.push({
+      key: `log_${l.id}`, kind: '상담', title: `${who} 상담${l.kind === '단체' ? ' (단체)' : ''}`,
+      date: l.date, desc: l.summary || '',
+      student: '', teacher: [l.summary, l.detail].filter(Boolean).join('\n'), keywords: [],
+      text: [l.summary, l.detail].filter(Boolean).join('\n'),
+    });
+  }
+  return items;
+}
+
+const forTab = () => sources.filter(s => tab === '종합' ? true : s.kind === tab);
+const chosen = () => forTab().filter(s => !excluded.has(s.key));
+
+async function selectStudent(sid){
+  cur = students.find(s => s.id === sid);
+  setApp(loadingHtml('자료를 모으는 중...'));
+  sources = await gather(sid);
+  excluded = new Set();
+  try{ const d = await getDoc(draftRef(sid)); draft = d.exists() ? d.data() : {}; }
+  catch{ draft = {}; }
+  render();
+}
+
+// ── 초안 ────────────────────────────────────────────────────
+async function makeDraft(){
+  const items = chosen();
+  if(!items.length){ showToast('쓸 자료가 없습니다. 먼저 행사 기록이나 상담 기록을 남겨주세요.'); return; }
+  const chars = Math.max(100, Math.min(1500, parseInt($('#dChars').value, 10) || DEFAULT_CHARS[tab]));
+  const tone = $('#dTone').value;
+  const area = tab;
+  drafting = true; render();
+  try{
+    const text = await generateDraft({
+      area, chars, tone, number: cur.number,
+      items: items.map(i => ({
+        kind: i.kind, title: i.title, date: i.date, desc: i.desc,
+        student: i.student, teacher: i.teacher, keywords: i.keywords,
+      })),
+    });
+    drafting = false; render();
+    const ta = $('#dText');
+    if(ta){ ta.value = text; updateCount(); }
+    showToast('초안을 만들었습니다. 꼭 읽고 고쳐주세요 ✓');
+  }catch(e){
+    drafting = false; render();
+    showToast(e.message || '초안 생성 실패', 5200);
+  }
+}
+
+async function saveDraft(){
+  const text = $('#dText').value.trim();
+  const prev = draft[tab]?.text || '';
+  try{
+    await setDoc(draftRef(cur.id), {
+      [tab]: { text, chars:text.length, updatedAt:nowIso(), prev,
+               sources: chosen().map(s => s.title) },
+    }, { merge:true });
+    draft[tab] = { text, prev };
+    showToast('저장했습니다 ✓');
+  }catch(e){ showToast(saveErr(e)); }
+}
+
+async function revertDraft(){
+  const prev = draft[tab]?.prev;
+  if(!prev){ showToast('되돌릴 이전 초안이 없습니다.'); return; }
+  if(!await confirmBox({ title:'이전 초안으로 되돌릴까요?', message:'지금 적혀 있는 내용은 사라집니다.', danger:true, okLabel:'되돌리기' })) return;
+  $('#dText').value = prev; updateCount();
+  showToast('되돌렸습니다. [저장]을 눌러야 반영됩니다.');
+}
+
+function updateCount(){
+  const ta = $('#dText'), el = $('#dCount');
+  if(ta && el){
+    const n = ta.value.length;
+    el.textContent = `${n}자 (공백 포함) · 권장 ${$('#dChars').value}자 안팎`;
+    el.style.color = n > Number($('#dChars').value) * 1.25 ? 'var(--warn)' : 'var(--muted)';
+  }
+}
+
+// ── 화면 ────────────────────────────────────────────────────
+function srcHtml(s){
+  const off = excluded.has(s.key);
+  return `<div class="src${off ? ' off' : ''}">
+    <div class="src-head">
+      <label class="check btn-sm" style="padding:4px 9px"><input type="checkbox" data-src="${s.key}" ${off ? '' : 'checked'}> 포함</label>
+      <span class="pill ${s.kind === '상담' ? 'pill-warn' : 'pill-info'}">${s.kind}</span>
+      <b style="font-size:13.5px">${esc(s.title)}</b>
+      <div class="grow"></div>
+      <span class="tiny dim">${s.date ? fmtDateFull(s.date) : ''}</span>
+    </div>
+    ${s.desc ? `<div class="tiny dim" style="margin-bottom:5px">${esc(s.desc)}</div>` : ''}
+    ${s.student ? `<div class="src-body"><b>학생 소감</b> ${esc(s.student)}</div>` : ''}
+    ${s.teacher ? `<div class="src-body" style="margin-top:4px"><b>${s.kind === '상담' ? '상담 내용' : '교사 관찰'}</b> ${esc(s.teacher)}</div>` : ''}
+    ${s.keywords?.length ? `<div style="margin-top:6px">${s.keywords.map(k => `<span class="pill pill-info" style="margin-right:4px">${esc(k)}</span>`).join('')}</div>` : ''}
+  </div>`;
+}
+
+function rightHtml(){
+  if(!cur) return `<div class="empty"><span class="em">📘</span>왼쪽에서 학생을 고르세요.</div>`;
+  const list = forTab();
+  const d = draft[tab] || {};
+  return `
+    <div class="tabs">${TABS.map(t => `<button class="tab${t === tab ? ' on' : ''}" data-t="${t}">${t}</button>`).join('')}</div>
+
+    <div class="section-title" style="margin-top:0">모인 자료 ${list.length ? `(${chosen().length}/${list.length}건 사용)` : ''}</div>
+    ${list.length ? list.map(srcHtml).join('')
+      : `<div class="empty small"><span class="em">📭</span>${tab === '종합'
+          ? '아직 상담 기록도 행사 기록도 없습니다.'
+          : `'${tab}' 영역 행사에 이 학생의 기록이 없습니다.<br>학급 이벤트에서 영역을 '${tab}'로 둔 행사를 만들고 기록을 남겨주세요.`}</div>`}
+
+    <div class="section-title">초안</div>
+    <div class="panel">
+      <div class="row" style="margin-bottom:12px">
+        <div style="width:120px"><label class="field">분량(자)</label>
+          <input type="number" id="dChars" value="${d.chars || DEFAULT_CHARS[tab]}" min="100" max="1500" step="50"></div>
+        <div style="width:200px"><label class="field">문체</label>
+          <select id="dTone">${TONES.map(t => `<option>${t}</option>`).join('')}</select></div>
+        <button class="btn btn-primary" id="bGen" style="margin-top:18px" ${drafting ? 'disabled' : ''}>
+          ${drafting ? '만드는 중...' : '✨ 초안 생성'}</button>
+        ${!AI_READY ? '<span class="small" style="color:var(--warn);margin-top:18px">config.js 의 AI_ENDPOINT 가 비어 있습니다</span>' : ''}
+      </div>
+      <textarea id="dText" class="draft" placeholder="[초안 생성]을 누르거나 직접 써도 됩니다.">${esc(d.text || '')}</textarea>
+      <div class="row-between" style="margin-top:10px">
+        <span class="cc" id="dCount">—</span>
+        <div class="row">
+          ${d.prev ? '<button class="btn btn-ghost btn-sm" id="bRevert">이전 초안으로</button>' : ''}
+          <button class="btn btn-ghost btn-sm" id="bCopyD">복사</button>
+          <button class="btn btn-primary btn-sm" id="bSaveD">저장</button>
+        </div>
+      </div>
+      <div class="tiny dim" style="margin-top:10px;line-height:1.8">
+        초안은 그대로 쓰라고 만든 글이 아닙니다. 사실과 다른 문장이 섞일 수 있으니 반드시 읽고 고쳐주세요.
+        학생 이름과 이메일은 AI 에게 보내지 않고 번호만 보냅니다.
+      </div>
+    </div>`;
+}
+
+function render(){
+  setApp(`
+    ${headerHtml({ title:'📘 생기부 자료', teacher:true, user:ctx.user })}
+    <div class="wrap wrap-wide">
+      <div class="page-title">생기부 자료</div>
+      <div class="page-sub">학급 이벤트와 상담에 쌓인 기록을 학생별로 모아 생기부 초안을 만듭니다.</div>
+      <div class="layout">
+        <div class="slist">
+          ${students.map(s => `<button class="sitem${cur?.id === s.id ? ' on' : ''}" data-s="${s.id}">
+            <span class="n">${s.number}</span>${esc(s.name)}</button>`).join('')
+            || '<div class="small dim" style="padding:12px">학생 명단이 비어 있습니다.</div>'}
+        </div>
+        <div>${rightHtml()}</div>
+      </div>
+    </div>`);
+
+  bindHeader(doSignOut);
+  $$('[data-s]').forEach(b => b.onclick = () => selectStudent(b.dataset.s));
+  $$('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
+  $$('[data-src]').forEach(b => b.onchange = () => {
+    b.checked ? excluded.delete(b.dataset.src) : excluded.add(b.dataset.src);
+    render();
+  });
+  on('#bGen', 'click', makeDraft);
+  on('#bSaveD', 'click', saveDraft);
+  on('#bRevert', 'click', revertDraft);
+  on('#bCopyD', 'click', async () => showToast(await copyText($('#dText').value) ? '복사했습니다 ✓' : '복사 실패'));
+  on('#dText', 'input', updateCount);
+  on('#dChars', 'input', updateCount);
+  updateCount();
+}
+
+boot({ teacherOnly:true, onReady: async c => {
+  ctx = c;
+  setApp(loadingHtml());
+  students = await loadStudents();
+  try{ events = (await getDocs(eventsCol())).docs.map(d => ({ id:d.id, ...d.data() })); }
+  catch(e){ events = []; }
+  render();
+}});
+</script>
+</body>
+</html>
