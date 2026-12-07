@@ -252,6 +252,7 @@ function render(){
 boot({ onReady: async c => {
   ctx = c;
   setApp(loadingHtml());
+  document.addEventListener('modal:closed', () => { if(ctx) render(); });
   students = await loadStudents();
   unsub = onSnapshot(eventsCol(), snap => {
     events = snap.docs.map(d => ({ id:d.id, ...d.data() }));

@@ -35,7 +35,12 @@ function modalRoot(){
   if(!r){ r = document.createElement('div'); r.id = 'modalRoot'; document.body.appendChild(r); }
   return r;
 }
-export function closeModal(){ modalRoot().innerHTML = ''; }
+export function closeModal(){
+  modalRoot().innerHTML = '';
+  // 창이 열려 있는 동안에는 화면을 다시 그리지 않으므로(입력이 날아가니까),
+  // 닫히는 순간 각 페이지가 다시 그리도록 알려 줍니다.
+  document.dispatchEvent(new CustomEvent('modal:closed'));
+}
 export function openModal(innerHtml, { large = false } = {}){
   modalRoot().innerHTML = `<div class="modal-bg" id="modalBg"><div class="modal${large?' modal-lg':''}">${innerHtml}</div></div>`;
   const bg = document.getElementById('modalBg');
@@ -59,6 +64,7 @@ export function confirmBox({ title, message = '', okLabel = '확인', danger = f
 export const NAV = [
   { href:'index.html',      label:'🏠 홈',        teacher:false },
   { href:'monthly.html',    label:'📅 월별 활동', teacher:false },
+  { href:'schedule.html',   label:'🗓 학급 일정', teacher:false },
   { href:'counseling.html', label:'💬 상담',      teacher:false },
   { href:'events.html',     label:'🎪 학급 이벤트', teacher:false },
   { href:'records.html',    label:'📘 생기부',    teacher:true  },

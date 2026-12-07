@@ -9,6 +9,13 @@
  *   SHARED_TOKEN  임의의 긴 문자열          ← Firestore 의 config/ai.token 과 같은 값
  *   MODEL         (선택) 기본 gemini-2.5-flash
  *
+ * ── 알림을 쓰려면 (학급 일정 하루 전 · 내일 상담 안내) ────────
+ *   CHAT_WEBHOOK          학급 Google Chat 스페이스의 웹훅 주소 (학생이 보는 공지)
+ *   CHAT_WEBHOOK_TEACHER  (선택) 선생님만 있는 스페이스의 웹훅 주소 (상담 신청자 이름까지)
+ *   FIREBASE_PROJECT      Firebase 프로젝트 id (예: homeroom-aeabb)
+ *   SA_JSON               Firebase 서비스 계정 키 JSON 전체 (프로젝트 설정 > 서비스 계정 > 새 비공개 키)
+ *   한 번만: 편집기에서 setupDailyTrigger 함수를 실행하면 매일 저녁 알림이 자동으로 나갑니다.
+ *
  * ── 배포 ─────────────────────────────────────────────────────
  *   실행 계정: 나,  액세스 권한: 모든 사용자
  *   주소(.../exec)를 assets/config.js 의 AI_ENDPOINT 에 넣습니다.
@@ -31,6 +38,9 @@ function doPost(e) {
 
     // 학교 주소록 조회 (학생 등록에서 이름 ↔ ID 찾기)
     if (body.action === 'directory') return json(lookupDirectory(body.q));
+
+    // 내일 일정 · 상담 안내를 지금 보내기 (설정 확인용)
+    if (body.action === 'notify') return json(notifyTomorrow());
 
     var key = props.getProperty('GEMINI_KEY');
     if (!key) return json({ ok: false, error: '서버에 GEMINI_KEY 가 설정되지 않았습니다.' });
@@ -151,4 +161,191 @@ function callGemini(key, model, prompt) {
 function json(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+
+/* ════════════════════════════════════════════════════════════
+ * 알림 — 내일 일정과 내일 상담을 Google Chat 으로 보냅니다.
+ * 하루 한 번 자동으로 돌리려면 편집기에서 setupDailyTrigger 를 한 번 실행하세요.
+ * ════════════════════════════════════════════════════════════ */
+
+/** 매일 저녁 6시에 알림이 나가도록 트리거를 만듭니다. (편집기에서 한 번만 실행) */
+function setupDailyTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'dailyNotify') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('dailyNotify').timeBased().atHour(18).everyDays(1).create();
+  Logger.log('매일 저녁 6시대에 dailyNotify 가 돕니다.');
+}
+
+/** 트리거가 부르는 함수 */
+function dailyNotify() {
+  var r = notifyTomorrow();
+  Logger.log(JSON.stringify(r));
+}
+
+/** 내일 치 알림을 만들어 보냅니다. { ok, msg } 를 돌려줍니다. */
+function notifyTomorrow() {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var hookClass = props.getProperty('CHAT_WEBHOOK');
+    var hookTeach = props.getProperty('CHAT_WEBHOOK_TEACHER');
+    if (!hookClass && !hookTeach) return { ok: false, error: '스크립트 속성에 CHAT_WEBHOOK 이 없습니다.' };
+
+    var token = fsToken_();
+    var active = fsDoc_(token, 'config/active');
+    if (!active) return { ok: false, error: 'Firestore 에서 config/active 를 읽지 못했습니다.' };
+    var classId = active.classId;
+    var day = tomorrowStr_();
+    var sent = [];
+
+    // ── 내일 일정 ──
+    var sched = fsList_(token, 'classes/' + classId + '/schedule').filter(function (it) {
+      var last = it.endDate || it.date;
+      return it.notify !== false && it.date <= day && day <= last;
+    });
+    if (sched.length && hookClass) {
+      var lines = sched.map(function (it) {
+        var head = '• *' + it.title + '*  [' + (it.kind || '일정') + ']';
+        if (it.time) head += ' ' + it.time;
+        if (it.place) head += ' · ' + it.place;
+        if (it.subject) head += ' · ' + it.subject;
+        if (it.detail) head += '\n   ' + String(it.detail).split('\n').join('\n   ');
+        return head;
+      });
+      postChat_(hookClass, '📅 *내일(' + krDate_(day) + ') 일정*\n' + lines.join('\n'));
+      sent.push('일정 ' + sched.length + '건');
+    }
+
+    // ── 내일 상담 ──
+    var slots = fsList_(token, 'classes/' + classId + '/counselSlots').filter(function (s) {
+      return s.date === day && s.taken;
+    });
+    if (slots.length) {
+      var times = slots.map(function (s) { return s.time; }).sort();
+      if (hookClass) {
+        postChat_(hookClass,
+          '💬 *내일(' + krDate_(day) + ') 상담이 있습니다*\n• 시간: ' + times.join(', ') +
+          '\n신청한 사람은 시간을 잊지 마세요. (취소는 상담 페이지에서)');
+      }
+      if (hookTeach) {
+        var resv = fsList_(token, 'classes/' + classId + '/counselResv').filter(function (r) { return r.date === day; });
+        var byTime = {};
+        resv.forEach(function (r) { byTime[r.time] = (r.number ? r.number + '번 ' : '') + (r.name || ''); });
+        postChat_(hookTeach, '💬 *내일(' + krDate_(day) + ') 상담 명단*\n' +
+          times.map(function (t) { return '• ' + t + '  ' + (byTime[t] || '(이름 없음)'); }).join('\n'));
+      }
+      sent.push('상담 ' + slots.length + '건');
+    }
+
+    return sent.length
+      ? { ok: true, msg: '내일(' + krDate_(day) + ') ' + sent.join(' · ') + ' 을 보냈습니다.' }
+      : { ok: true, msg: '내일(' + krDate_(day) + ') 은 보낼 일정도 상담도 없습니다.' };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
+/* ── Google Chat ─────────────────────────────────────────── */
+function postChat_(webhook, text) {
+  var res = UrlFetchApp.fetch(webhook, {
+    method: 'post',
+    contentType: 'application/json; charset=UTF-8',
+    payload: JSON.stringify({ text: text }),
+    muteHttpExceptions: true
+  });
+  if (res.getResponseCode() >= 300) throw new Error('Chat 발송 실패: ' + res.getContentText());
+}
+
+/* ── Firestore REST (서비스 계정) ────────────────────────── */
+function fsToken_() {
+  var raw = PropertiesService.getScriptProperties().getProperty('SA_JSON');
+  if (!raw) throw new Error('스크립트 속성에 SA_JSON (서비스 계정 키) 이 없습니다.');
+  var sa = JSON.parse(raw);
+  var now = Math.floor(Date.now() / 1000);
+  var b64 = function (o) { return Utilities.base64EncodeWebSafe(JSON.stringify(o)).replace(/=+$/, ''); };
+  var unsigned = b64({ alg: 'RS256', typ: 'JWT' }) + '.' + b64({
+    iss: sa.client_email,
+    scope: 'https://www.googleapis.com/auth/datastore',
+    aud: 'https://oauth2.googleapis.com/token',
+    exp: now + 3600, iat: now
+  });
+  var sig = Utilities.base64EncodeWebSafe(
+    Utilities.computeRsaSha256Signature(unsigned, sa.private_key)).replace(/=+$/, '');
+  var res = UrlFetchApp.fetch('https://oauth2.googleapis.com/token', {
+    method: 'post',
+    payload: { grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: unsigned + '.' + sig },
+    muteHttpExceptions: true
+  });
+  var body = JSON.parse(res.getContentText());
+  if (!body.access_token) throw new Error('서비스 계정 인증 실패: ' + res.getContentText());
+  return body.access_token;
+}
+
+function fsUrl_(path) {
+  var pid = PropertiesService.getScriptProperties().getProperty('FIREBASE_PROJECT');
+  if (!pid) throw new Error('스크립트 속성에 FIREBASE_PROJECT 가 없습니다.');
+  return 'https://firestore.googleapis.com/v1/projects/' + pid + '/databases/(default)/documents/' + path;
+}
+
+function fsFetch_(token, url) {
+  var res = UrlFetchApp.fetch(url, {
+    headers: { Authorization: 'Bearer ' + token },
+    muteHttpExceptions: true
+  });
+  if (res.getResponseCode() >= 300) throw new Error('Firestore 읽기 실패: ' + res.getContentText());
+  return JSON.parse(res.getContentText());
+}
+
+/** 문서 하나를 읽어 평범한 객체로 돌려줍니다. 없으면 null. */
+function fsDoc_(token, path) {
+  try { return fsPlain_(fsFetch_(token, fsUrl_(path)).fields); }
+  catch (e) { return null; }
+}
+
+/** 컬렉션 하나를 통째로 읽습니다. (학급 자료는 많아야 수백 건이라 넉넉합니다) */
+function fsList_(token, path) {
+  var out = [], pageToken = '';
+  do {
+    var url = fsUrl_(path) + '?pageSize=300' + (pageToken ? '&pageToken=' + pageToken : '');
+    var body = fsFetch_(token, url);
+    (body.documents || []).forEach(function (d) {
+      var o = fsPlain_(d.fields);
+      o.id = d.name.split('/').pop();
+      out.push(o);
+    });
+    pageToken = body.nextPageToken || '';
+  } while (pageToken);
+  return out;
+}
+
+/** Firestore REST 의 값 표현을 보통 값으로 바꿉니다. */
+function fsPlain_(fields) {
+  var o = {};
+  Object.keys(fields || {}).forEach(function (k) { o[k] = fsVal_(fields[k]); });
+  return o;
+}
+function fsVal_(v) {
+  if (v == null) return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('mapValue' in v) return fsPlain_(v.mapValue.fields);
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fsVal_);
+  return null;
+}
+
+/* ── 날짜 ────────────────────────────────────────────────── */
+function tomorrowStr_() {
+  var tz = Session.getScriptTimeZone() || 'Asia/Seoul';
+  var d = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  return Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+}
+function krDate_(ds) {
+  var p = ds.split('-');
+  var dow = ['일', '월', '화', '수', '목', '금', '토'][new Date(p[0], p[1] - 1, p[2]).getDay()];
+  return Number(p[1]) + '월 ' + Number(p[2]) + '일 (' + dow + ')';
 }

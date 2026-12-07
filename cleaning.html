@@ -286,6 +286,7 @@ function render(){
 boot({ onReady: async c => {
   ctx = c;
   setApp(loadingHtml());
+  document.addEventListener('modal:closed', () => { if(ctx) render(); });
   students = await loadStudents();
   try{
     const p = await getDoc(monthRef(addYM(ym, -1)));

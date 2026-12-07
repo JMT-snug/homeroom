@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>학급 일정 · 학급 관리 시스템</title>
+<link rel="stylesheet" href="assets/app.css">
+<style>
+.cal{border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--surface);}
+.cal-top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap;}
+.cal-range{font-size:16px;font-weight:700;color:var(--glow);}
+.cal-head{display:grid;grid-template-columns:repeat(7,1fr);background:rgba(255,255,255,.03);border-bottom:1px solid var(--border);}
+.cal-h{text-align:center;font-size:11px;font-weight:900;color:var(--muted);padding:7px 2px;letter-spacing:1px;}
+.cal-h.sun{color:#FCA5A5;} .cal-h.sat{color:#93C5FD;}
+.cal-row{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid var(--border);}
+.cal-row:first-of-type{border-top:none;}
+.cal-cell{border-right:1px solid var(--border);min-height:104px;padding:5px 5px 7px;}
+.cal-cell:last-child{border-right:none;}
+.cal-cell.out{background:rgba(0,0,0,.18);}
+.cal-cell.today{box-shadow:inset 0 0 0 2px rgba(45,212,191,.35);}
+.cal-cell.addable{cursor:copy;}
+.cal-cell.addable:hover{background:rgba(129,140,248,.07);}
+.cal-date{font-size:11.5px;font-weight:900;color:var(--muted);margin-bottom:4px;}
+.cal-cell.sun .cal-date{color:#FCA5A5;} .cal-cell.sat .cal-date{color:#93C5FD;}
+.cal-cell.today .cal-date{color:var(--glow);}
+.cal-cell.out .cal-date{opacity:.35;}
+.ev{display:block;width:100%;text-align:left;border:1px solid transparent;border-left:3px solid var(--k);
+  background:color-mix(in srgb, var(--k) 16%, transparent);border-radius:6px;padding:3px 6px;margin-bottom:3px;
+  font-size:11px;line-height:1.35;color:var(--text);font-family:'Noto Sans KR',sans-serif;cursor:pointer;}
+.ev:hover{border-color:var(--k);}
+.ev b{font-weight:700;}
+.ev em{font-style:normal;color:var(--muted);font-size:9.5px;display:block;}
+.up{display:flex;gap:12px;align-items:flex-start;padding:11px 4px;border-bottom:1px solid var(--border);}
+.up:last-child{border-bottom:none;}
+.up-d{width:128px;flex:none;font-size:13px;font-weight:700;}
+.up-d small{display:block;font-weight:400;font-size:11px;color:var(--dim);}
+.up-b{flex:1;}
+.up-t{font-size:14.5px;font-weight:700;margin-bottom:2px;}
+.up-x{font-size:12.5px;color:var(--muted);white-space:pre-wrap;}
+.kdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--k);margin-right:6px;vertical-align:1px;}
+.ktag{font-size:11px;font-weight:700;color:var(--k);border:1px solid var(--k);border-radius:999px;padding:1px 8px;margin-left:6px;}
+</style>
+</head>
+<body>
+<div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
+
+<script type="module">
+import { boot, doSignOut, can } from './assets/auth.js';
+import { setDoc, deleteDoc, onSnapshot, schedCol, schedRef, nowIso, saveErr } from './assets/db.js';
+import { notifyNow } from './assets/ai.js';
+import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
+         loadingHtml, todayStr, dstr, addDays, curYM, ymLabel, addYM, fmtDate, fmtDateFull,
+         $, $$, on } from './assets/ui.js';
+
+const KINDS = {
+  '수행평가': '#F87171',
+  '시험':     '#FB923C',
+  '행사':     '#A78BFA',
+  '준비물':   '#34D399',
+  '제출':     '#38BDF8',
+  '기타':     '#94A3B8',
+};
+const DOW = ['일','월','화','수','목','금','토'];
+const colorOf = k => KINDS[k] || KINDS['기타'];
+
+let ctx = null, items = [], ym = curYM(), unsub = null;
+
+const dowOf = ds => { const [y,m,d] = ds.split('-').map(Number); return new Date(y, m-1, d).getDay(); };
+const lastDay = ym => { const [y,m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
+/** 그 달 달력에 그릴 날짜들 — 앞뒤로 빈 칸 대신 지난달·다음달 날짜를 채웁니다. */
+function monthGrid(ym){
+  const [y, m] = ym.split('-').map(Number);
+  const first = dstr(y, m, 1);
+  const start = addDays(first, -dowOf(first));
+  const cells = Math.ceil((dowOf(first) + lastDay(ym)) / 7) * 7;
+  return Array.from({ length:cells }, (_, i) => addDays(start, i));
+}
+/** 하루에 걸린 일정들 (여러 날짜 일정은 그 사이 모든 날에 나옵니다) */
+const itemsOn = d => items
+  .filter(it => d >= it.date && d <= (it.endDate || it.date))
+  .sort((a,b) => (a.time || '99').localeCompare(b.time || '99') || a.title.localeCompare(b.title));
+
+// ── 일정 쓰기 ───────────────────────────────────────────────
+function openForm(item, presetDate){
+  const edit = !!item;
+  const it = item || { title:'', kind:'수행평가', subject:'', date:presetDate || todayStr(),
+                       endDate:'', time:'', place:'', detail:'', notify:true };
+  openModal(`
+    <div class="modal-title">${edit ? '일정 수정' : '일정 추가'}</div>
+    <div class="modal-sub">학생 모두가 볼 수 있습니다. 알림을 켜 두면 <b>하루 전</b> 학급 채팅방에 자동으로 올라갑니다.</div>
+
+    <div class="field-row">
+      <div style="max-width:150px"><label class="field">종류</label>
+        <select id="fKind">${Object.keys(KINDS).map(k =>
+          `<option${k === it.kind ? ' selected' : ''}>${k}</option>`).join('')}</select></div>
+      <div style="max-width:150px"><label class="field">과목 (선택)</label>
+        <input type="text" id="fSubj" value="${esc(it.subject || '')}" placeholder="국어"></div>
+      <div><label class="field">제목</label>
+        <input type="text" id="fTitle" value="${esc(it.title)}" placeholder="예: 국어 말하기 수행평가"></div>
+    </div>
+
+    <div class="field-row" style="margin-top:10px">
+      <div><label class="field">날짜</label><input type="date" id="fDate" value="${it.date}"></div>
+      <div><label class="field">끝 날짜 (여러 날이면)</label><input type="date" id="fEnd" value="${it.endDate || ''}"></div>
+      <div style="max-width:130px"><label class="field">시각 (선택)</label><input type="time" id="fTime" value="${it.time || ''}"></div>
+      <div style="max-width:150px"><label class="field">장소 (선택)</label><input type="text" id="fPlace" value="${esc(it.place || '')}" placeholder="교실"></div>
+    </div>
+
+    <div style="margin-top:10px"><label class="field">내용 · 준비물 (선택)</label>
+      <textarea id="fDetail" style="min-height:96px" placeholder="범위, 준비물, 주의할 점을 적어두세요.">${esc(it.detail || '')}</textarea></div>
+
+    <label class="check${it.notify ? ' on' : ''}" id="fNotiL" style="margin-top:12px">
+      <input type="checkbox" id="fNoti" ${it.notify ? 'checked' : ''}> 하루 전 채팅방 알림 보내기</label>
+
+    <div class="modal-acts">
+      ${edit ? '<button class="btn btn-danger" id="fDel" style="margin-right:auto">삭제</button>' : ''}
+      <button class="btn btn-ghost" id="fCancel">취소</button>
+      <button class="btn btn-primary" id="fSave">저장</button>
+    </div>`, { large:true });
+
+  $('#fNoti').addEventListener('change', e => $('#fNotiL').classList.toggle('on', e.target.checked));
+  $('#fCancel').onclick = closeModal;
+  if($('#fDel')) $('#fDel').onclick = async () => {
+    if(!await confirmBox({ title:'이 일정을 지울까요?', message:esc(item.title), okLabel:'삭제', danger:true })) return;
+    try{ await deleteDoc(schedRef(item.id)); closeModal(); showToast('지웠습니다 ✓'); }
+    catch(e){ showToast(saveErr(e)); }
+  };
+  $('#fSave').onclick = async () => {
+    const data = {
+      title: $('#fTitle').value.trim(),
+      kind: $('#fKind').value,
+      subject: $('#fSubj').value.trim(),
+      date: $('#fDate').value,
+      endDate: $('#fEnd').value || '',
+      time: $('#fTime').value || '',
+      place: $('#fPlace').value.trim(),
+      detail: $('#fDetail').value.trim(),
+      notify: $('#fNoti').checked,
+      updatedAt: nowIso(),
+      by: ctx.teacher ? '선생님' : (ctx.student?.name || ''),
+    };
+    if(!data.title){ showToast('제목을 적어주세요.'); return; }
+    if(!data.date){ showToast('날짜를 고르세요.'); return; }
+    if(data.endDate && data.endDate < data.date){ showToast('끝 날짜가 시작보다 빠릅니다.'); return; }
+    try{
+      const id = item?.id || `sch_${Date.now()}`;
+      if(!item) data.createdAt = nowIso();
+      await setDoc(schedRef(id), data, { merge:true });
+      closeModal(); showToast('저장했습니다 ✓');
+    }catch(e){ showToast(saveErr(e)); }
+  };
+}
+
+function openView(item){
+  const w = can(ctx, 'schedule');
+  const when = item.endDate && item.endDate !== item.date
+    ? `${fmtDateFull(item.date)} ~ ${fmtDateFull(item.endDate)}`
+    : fmtDateFull(item.date);
+  openModal(`
+    <div class="modal-title"><span class="kdot" style="--k:${colorOf(item.kind)}"></span>${esc(item.title)}</div>
+    <div class="modal-sub">${esc(item.kind)}${item.subject ? ' · ' + esc(item.subject) : ''}</div>
+    <div class="panel" style="margin-top:4px">
+      <div><b>${when}</b>${item.time ? ' ' + item.time : ''}${item.place ? ` <span class="muted">· ${esc(item.place)}</span>` : ''}</div>
+      ${item.detail ? `<div style="margin-top:9px;white-space:pre-wrap;font-size:13.5px;line-height:1.8">${esc(item.detail)}</div>` : ''}
+      <div class="tiny dim" style="margin-top:10px">${item.notify ? '하루 전 채팅방 알림 보냄' : '알림 없음'}${item.by ? ' · 올린 사람: ' + esc(item.by) : ''}</div>
+    </div>
+    <div class="modal-acts">
+      ${w ? `<button class="btn btn-ghost" id="vEdit" style="margin-right:auto">수정</button>` : ''}
+      <button class="btn btn-primary" id="vClose">닫기</button>
+    </div>`);
+  $('#vClose').onclick = closeModal;
+  if($('#vEdit')) $('#vEdit').onclick = () => openForm(item);
+}
+
+// ── 화면 ────────────────────────────────────────────────────
+function calHtml(){
+  const w = can(ctx, 'schedule'), today = todayStr();
+  const days = monthGrid(ym);
+  const head = DOW.map((h, i) => `<div class="cal-h ${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${h}</div>`).join('');
+  let rows = '';
+  for(let i = 0; i < days.length; i += 7){
+    rows += `<div class="cal-row">${days.slice(i, i + 7).map(d => {
+      const dow = dowOf(d), out = d.slice(0, 7) !== ym;
+      const cls = ['cal-cell', dow === 0 ? 'sun' : dow === 6 ? 'sat' : '',
+        d === today ? 'today' : '', out ? 'out' : '', w ? 'addable' : ''].filter(Boolean).join(' ');
+      return `<div class="${cls}" data-day="${d}">
+        <div class="cal-date">${Number(d.split('-')[2])}</div>
+        ${itemsOn(d).map(it => `<button class="ev" style="--k:${colorOf(it.kind)}" data-open="${it.id}">
+          <b>${esc(it.title)}</b><em>${esc(it.kind)}${it.time ? ' ' + it.time : ''}</em></button>`).join('')}
+      </div>`;
+    }).join('')}</div>`;
+  }
+  return `<div class="cal">
+    <div class="cal-top">
+      <span class="cal-range">${ymLabel(ym)}</span>
+      <div class="row">
+        <button class="btn btn-ghost btn-sm" id="bPrev">‹ 지난달</button>
+        <button class="btn btn-ghost btn-sm" id="bNow">이번 달</button>
+        <button class="btn btn-ghost btn-sm" id="bNext">다음 달 ›</button>
+      </div>
+    </div>
+    <div class="cal-head">${head}</div>
+    ${rows}
+  </div>`;
+}
+
+function upcomingHtml(){
+  const today = todayStr();
+  const list = items
+    .filter(it => (it.endDate || it.date) >= today)
+    .sort((a,b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))
+    .slice(0, 12);
+  if(!list.length) return `<div class="empty"><span class="em">🗓</span>다가오는 일정이 없습니다.</div>`;
+  const dday = d => {
+    const [y,m,dd] = d.split('-').map(Number), [ty,tm,td] = today.split('-').map(Number);
+    const n = Math.round((new Date(y,m-1,dd) - new Date(ty,tm-1,td)) / 86400000);
+    return n === 0 ? '오늘' : n === 1 ? '내일' : `D-${n}`;
+  };
+  return list.map(it => `<div class="up">
+    <div class="up-d">${fmtDate(it.date)}<small>${dday(it.date)}${it.time ? ' · ' + it.time : ''}</small></div>
+    <div class="up-b">
+      <div class="up-t"><span class="kdot" style="--k:${colorOf(it.kind)}"></span>${esc(it.title)}
+        <span class="ktag" style="--k:${colorOf(it.kind)}">${esc(it.kind)}</span></div>
+      ${it.detail ? `<div class="up-x">${esc(it.detail)}</div>` : ''}
+    </div>
+    <button class="btn btn-ghost btn-sm" data-open="${it.id}">보기</button>
+  </div>`).join('');
+}
+
+function render(){
+  const w = can(ctx, 'schedule');
+  setApp(`
+    ${headerHtml({ title:'🗓 학급 일정', teacher:ctx.teacher, user:ctx.user, student:ctx.student })}
+    <div class="wrap">
+      <div class="page-title">학급 일정</div>
+      <div class="page-sub">수행평가 · 시험 · 행사 · 준비물을 함께 봅니다.
+        ${w ? '달력의 빈 곳을 누르면 그 날짜로 일정을 추가합니다.' : '일정 하루 전에 학급 채팅방으로 알려드립니다.'}</div>
+
+      ${w ? `<div class="row" style="margin-bottom:11px;flex-wrap:wrap">
+        <button class="btn btn-primary" id="bAdd">＋ 일정 추가</button>
+        ${ctx.teacher ? '<button class="btn btn-ghost" id="bTest">📢 알림 테스트</button>' : ''}
+        <div class="grow"></div>
+        ${Object.keys(KINDS).map(k => `<span class="ktag" style="--k:${colorOf(k)}">${k}</span>`).join('')}
+      </div>` : ''}
+
+      ${calHtml()}
+
+      <div class="section-title">다가오는 일정</div>
+      <div class="panel">${upcomingHtml()}</div>
+    </div>`);
+
+  bindHeader(doSignOut);
+  on('#bPrev', 'click', () => { ym = addYM(ym, -1); render(); });
+  on('#bNext', 'click', () => { ym = addYM(ym, 1); render(); });
+  on('#bNow', 'click', () => { ym = curYM(); render(); });
+  on('#bAdd', 'click', () => openForm(null, ym === curYM() ? todayStr() : ym + '-01'));
+  on('#bTest', 'click', async () => {
+    showToast('보내는 중...');
+    try{ const r = await notifyNow(); showToast(r.msg || '보냈습니다 ✓', 5000); }
+    catch(e){ showToast(e.message || String(e), 6000); }
+  });
+
+  $$('[data-open]').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    openView(items.find(x => x.id === b.dataset.open));
+  });
+  if(w) $$('[data-day]').forEach(c => c.onclick = () => openForm(null, c.dataset.day));
+}
+
+boot({ onReady: c => {
+  ctx = c;
+  setApp(loadingHtml());
+  document.addEventListener('modal:closed', () => { if(ctx) render(); });
+  if(unsub) unsub();
+  unsub = onSnapshot(schedCol(), snap => {
+    items = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+    if(!document.querySelector('.modal-bg')) render();
+  }, e => { console.error(e); showToast(saveErr(e)); });
+}});
+</script>
+</body>
+</html>

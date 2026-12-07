@@ -50,6 +50,12 @@ export const resvCol     = ()        => C('counselResv');
 export const resvRef     = id        => D('counselResv', id);
 export const logsCol     = ()        => C('counselLogs');
 export const logRef      = id        => D('counselLogs', id);
+export const schedCol    = ()        => C('schedule');
+export const schedRef    = id        => D('schedule', id);
+// 도우미(쓰기 권한을 받은 학생). 문서 id 는 그 학생의 로그인 uid 입니다.
+// 보안 규칙이 uid 하나로 바로 찾아볼 수 있어야 해서 학생 문서와 따로 둡니다.
+export const helpersCol  = ()        => C('helpers');
+export const helperRef   = uid       => D('helpers', uid);
 export const eventsCol   = ()        => C('events');
 export const eventRef    = id        => D('events', id);
 export const evRecCol    = eid       => C('events', eid, 'records');

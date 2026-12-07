@@ -602,6 +602,7 @@ const repaint = () => { if(!document.querySelector('.modal-bg')) render(); };
 boot({ onReady: async c => {
   ctx = c;
   setApp(loadingHtml());
+  document.addEventListener('modal:closed', () => { if(ctx) render(); });
   anchor = sundayOf(todayStr());
   students = await loadStudents();
 
