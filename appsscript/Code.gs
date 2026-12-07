@@ -12,7 +12,13 @@
  * ── 알림을 쓰려면 (학급 일정 하루 전 · 내일 상담 안내) ────────
  *   FIREBASE_PROJECT      Firebase 프로젝트 id (예: homeroom-aeabb)
  *   SA_JSON               Firebase 서비스 계정 키 JSON 전체 (프로젝트 설정 > 서비스 계정 > 새 비공개 키)
- *   한 번만: 편집기에서 setupDailyTrigger 함수를 실행하면 매일 저녁 알림이 자동으로 나갑니다.
+ *   한 번만: 편집기에서 setupDailyTrigger 함수를 실행하면 알림이 자동으로 나갑니다.
+ *     · 매일 저녁 6시대  — 내일 일정 · 내일 상담 안내 (채팅방 공지)
+ *     · 5분마다          — 오늘 아침 7시 30분 상담 안내 + 상담 5분 전 알림
+ *
+ * ── 학생에게 개인 쪽지를 보내려면 ────────────────────────────
+ *   편집기 [서비스 +] → Google Chat API 를 추가합니다. (식별자 Chat)
+ *   쪽지는 선생님 계정으로 나가서, 학생에게는 선생님이 보낸 1:1 채팅으로 보입니다.
  *
  *   Chat 채팅방 주소는 여기 적지 않습니다. 학급마다 다르기 때문에
  *   홈페이지의 [학급 일정 > ⚙ 알림 설정] 에서 선생님이 넣고, Firestore 의
@@ -43,6 +49,9 @@ function doPost(e) {
 
     // 내일 일정 · 상담 안내를 지금 보내기 (설정 확인용)
     if (body.action === 'notify') return json(notifyTomorrow());
+
+    // 오늘 상담 알림을 지금 교사에게만 보내보기 (설정 확인용)
+    if (body.action === 'counsel') return json(counselTest());
 
     var key = props.getProperty('GEMINI_KEY');
     if (!key) return json({ ok: false, error: '서버에 GEMINI_KEY 가 설정되지 않았습니다.' });
@@ -174,10 +183,12 @@ function json(obj) {
 /** 매일 저녁 6시에 알림이 나가도록 트리거를 만듭니다. (편집기에서 한 번만 실행) */
 function setupDailyTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'dailyNotify') ScriptApp.deleteTrigger(t);
+    var f = t.getHandlerFunction();
+    if (f === 'dailyNotify' || f === 'counselTick') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('dailyNotify').timeBased().atHour(18).everyDays(1).create();
-  Logger.log('매일 저녁 6시대에 dailyNotify 가 돕니다.');
+  ScriptApp.newTrigger('counselTick').timeBased().everyMinutes(5).create();
+  Logger.log('매일 저녁 6시대에 dailyNotify, 5분마다 counselTick 이 돕니다.');
 }
 
 /** 트리거가 부르는 함수 */
@@ -359,4 +370,173 @@ function krDate_(ds) {
   var p = ds.split('-');
   var dow = ['일', '월', '화', '수', '목', '금', '토'][new Date(p[0], p[1] - 1, p[2]).getDay()];
   return Number(p[1]) + '월 ' + Number(p[2]) + '일 (' + dow + ')';
+}
+
+
+/* ════════════════════════════════════════════════════════════
+ * 상담 알림 — 오늘 상담을 아침 7시 30분과 5분 전에 알립니다.
+ *
+ *   · 선생님  : 오늘 예약 전체를 아침에 한 번, 그리고 상담마다 5분 전에
+ *               교사 전용 채팅방으로 (홈페이지 [⚙ 알림 설정] 에서 넣은 주소)
+ *   · 학생    : 학생 상담인 경우에만, 본인에게 1:1 개인 쪽지로 같은 두 번
+ *   · 학부모  : 따로 가는 알림이 없습니다. (학생이 집에 전합니다)
+ *
+ * 5분마다 도는 트리거 하나로 둘 다 처리합니다. 보낸 내역은 스크립트 속성에
+ * 하루치만 적어 두어 같은 알림이 두 번 가지 않게 합니다.
+ * ════════════════════════════════════════════════════════════ */
+
+var COUNSEL_KEY = 'COUNSEL_TODAY';
+
+/** 5분마다 도는 함수 (setupDailyTrigger 가 만들어 둡니다) */
+function counselTick() {
+  try {
+    var tz = Session.getScriptTimeZone() || 'Asia/Seoul';
+    var now = new Date();
+    var today = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+    var nowMin = Number(Utilities.formatDate(now, tz, 'H')) * 60 +
+                 Number(Utilities.formatDate(now, tz, 'm'));
+    if (nowMin < 7 * 60 || nowMin > 21 * 60) return;   // 밤에는 쉽니다
+
+    var st = counselState_(today, nowMin);
+    if (!st) return;
+
+    // (1) 아침 7시 30분 — 오늘 상담 한눈에
+    if (!st.morning && nowMin >= 7 * 60 + 30) {
+      st.morning = true;
+      saveCounsel_(st);
+      if (st.list.length) {
+        teacherMsg_(st, '💬 *오늘(' + krDate_(today) + ') 상담 ' + st.list.length + '건*\n' +
+          st.list.map(function (r) { return '• ' + r.time + '  ' + personOf_(r); }).join('\n'));
+        st.list.forEach(function (r) {
+          if (r.who === 'parent' || !r.email) return;
+          dmChat_(r.email, '💬 오늘 ' + r.time + ' 에 선생님과 상담이 있습니다. 시간 맞춰 와 주세요.');
+        });
+      }
+    }
+
+    // (2) 상담 5분 전
+    st.list.forEach(function (r) {
+      if (st.sent.indexOf(r.time) >= 0) return;
+      var left = hmToMin_(r.time) - nowMin;
+      if (left < 0 || left > 6) return;
+      st.sent.push(r.time);
+      saveCounsel_(st);
+      var when = left <= 1 ? '잠시 뒤' : left + '분 뒤';
+      teacherMsg_(st, '⏰ *' + when + ' ' + r.time + ' 상담* — ' + personOf_(r));
+      if (r.who !== 'parent' && r.email)
+        dmChat_(r.email, '⏰ ' + when + ' ' + r.time + ' 에 상담입니다. 이제 선생님께 가 주세요.');
+    });
+  } catch (err) {
+    Logger.log('counselTick 실패: ' + err);
+  }
+}
+
+/** 홈페이지의 [📢 오늘 상담 알림 보기] 가 부릅니다. 학생에게는 보내지 않습니다. */
+function counselTest() {
+  var tz = Session.getScriptTimeZone() || 'Asia/Seoul';
+  var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  var st = buildCounsel_(today);
+  if (!st) return { ok: false, error: 'Firestore 를 읽지 못했습니다. FIREBASE_PROJECT 와 SA_JSON 을 확인해주세요.' };
+  if (!st.hooks.teach)
+    return { ok: false, error: '교사 전용 채팅방 주소가 없습니다. [학급 일정 > ⚙ 알림 설정] 에서 넣어주세요.' };
+  if (!st.list.length)
+    return { ok: true, msg: '오늘(' + krDate_(today) + ') 은 예약된 상담이 없습니다. 주소는 제대로 설정되어 있습니다.' };
+
+  teacherMsg_(st, '💬 *[시험 삼아 보냄] 오늘(' + krDate_(today) + ') 상담 ' + st.list.length + '건*\n' +
+    st.list.map(function (r) { return '• ' + r.time + '  ' + personOf_(r); }).join('\n'));
+  var dm = st.list.filter(function (r) { return r.who !== 'parent' && r.email; }).length;
+  return { ok: true, msg: '교사 채팅방으로 오늘 상담 ' + st.list.length + '건을 보냈습니다. ' +
+    '실제 알림 때는 이 가운데 학생 ' + dm + '명에게 개인 쪽지도 함께 갑니다.' };
+}
+
+/** 오늘 자료를 들고 옵니다. 30분 지났으면 Firestore 에서 다시 읽습니다. */
+function counselState_(today, nowMin) {
+  var props = PropertiesService.getScriptProperties();
+  var st = null;
+  try { st = JSON.parse(props.getProperty(COUNSEL_KEY) || 'null'); } catch (e) { st = null; }
+  if (st && st.date === today && (nowMin - st.at) < 30) return st;
+
+  var fresh = buildCounsel_(today);
+  if (!fresh) return (st && st.date === today) ? st : null;   // 읽기 실패 — 있던 자료로 버팁니다
+  if (st && st.date === today) { fresh.morning = st.morning; fresh.sent = st.sent; }
+  fresh.at = nowMin;
+  saveCounsel_(fresh);
+  return fresh;
+}
+
+function saveCounsel_(st) {
+  PropertiesService.getScriptProperties().setProperty(COUNSEL_KEY, JSON.stringify(st));
+}
+
+/** Firestore 에서 오늘 예약을 읽어 알림에 필요한 만큼만 추립니다. */
+function buildCounsel_(today) {
+  try {
+    var token = fsToken_();
+    var active = fsDoc_(token, 'config/active');
+    if (!active || !active.classId) return null;
+    var classId = active.classId;
+
+    var props = PropertiesService.getScriptProperties();
+    var cfg = fsDoc_(token, 'classes/' + classId + '/settings/chat') || {};
+    var hooks = {
+      cls:   chatHook_(cfg.classHook   || props.getProperty('CHAT_WEBHOOK')),
+      teach: chatHook_(cfg.teacherHook || props.getProperty('CHAT_WEBHOOK_TEACHER'))
+    };
+
+    var mail = {};
+    fsList_(token, 'classes/' + classId + '/students').forEach(function (p) { mail[p.id] = p.email || ''; });
+
+    var list = fsList_(token, 'classes/' + classId + '/counselResv')
+      .filter(function (r) { return r.date === today && r.time; })
+      .map(function (r) {
+        return {
+          time: r.time,
+          number: r.number || '',
+          name: r.name || '',
+          who: r.who === 'parent' ? 'parent' : 'student',   // 예전 예약은 학생 상담으로 봅니다
+          email: mail[r.studentId] || ''
+        };
+      })
+      .sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; });
+
+    return { date: today, at: 0, morning: false, sent: [], hooks: hooks, list: list };
+  } catch (err) {
+    Logger.log('상담 자료를 읽지 못했습니다: ' + err);
+    return null;
+  }
+}
+
+/** 선생님께. 이름이 들어가므로 교사 전용 채팅방에만 보냅니다. */
+function teacherMsg_(st, text) {
+  if (st.hooks && st.hooks.teach) { postChat_(st.hooks.teach, text); return true; }
+  Logger.log('교사 전용 채팅방 주소가 없어 보내지 못했습니다: ' + text);
+  return false;
+}
+
+/** 학생에게 1:1 개인 쪽지. 편집기 [서비스 +] → Google Chat API 가 필요합니다. */
+function dmChat_(email, text) {
+  if (typeof Chat === 'undefined') {
+    Logger.log('Chat API 가 꺼져 있어 개인 쪽지를 보내지 못했습니다. [서비스 +] → Google Chat API');
+    return false;
+  }
+  try {
+    var space = Chat.Spaces.setup({
+      space: { spaceType: 'DIRECT_MESSAGE' },
+      memberships: [{ member: { name: 'users/' + email, type: 'HUMAN' } }]
+    });
+    Chat.Spaces.Messages.create({ text: text }, space.name);
+    return true;
+  } catch (err) {
+    Logger.log(email + ' 에게 쪽지를 보내지 못했습니다: ' + err);
+    return false;
+  }
+}
+
+function personOf_(r) {
+  return (r.number ? r.number + '번 ' : '') + (r.name || '이름 없음') +
+         ' (' + (r.who === 'parent' ? '학부모' : '학생') + ')';
+}
+function hmToMin_(t) {
+  var p = String(t).split(':');
+  return Number(p[0]) * 60 + Number(p[1]);
 }

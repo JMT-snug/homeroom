@@ -60,6 +60,12 @@ export async function notifyNow(){
   return { msg: data.msg || '보냈습니다 ✓' };
 }
 
+/** 오늘 상담 알림을 교사 채팅방으로만 한 번 보내 봅니다 (학생에게는 가지 않습니다). */
+export async function notifyCounsel(){
+  const data = await callScript({ action:'counsel' });
+  return { msg: data.msg || '보냈습니다 ✓' };
+}
+
 /**
  * 학교 주소록에서 사람을 찾습니다. 이름으로도, 아이디로도 찾습니다.
  * 돌려주는 값: [{ name, email }]
