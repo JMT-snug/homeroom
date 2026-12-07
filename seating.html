@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>자리 배치 · 학급 관리 시스템</title>
-<meta name="version" content="v261208.0828">
+<meta name="version" content="v261208.0851">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .board{max-width:420px;margin:0 auto 6px;text-align:center;background:var(--surface2);border:1px dashed var(--border2);
@@ -38,11 +38,12 @@
 
 <script type="module">
 import { boot, doSignOut } from './assets/auth.js';
-import { db, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, runTransaction, writeBatch,
-         monthRef, seatsCol, seatRef, claimsCol, claimRef, loadStudents, nowIso, saveErr }
+import { db, getDocs, setDoc, deleteDoc, onSnapshot, runTransaction, writeBatch,
+         monthRef, monthsCol, seatsCol, seatRef, claimsCol, claimRef, loadStudents, nowIso, saveErr }
   from './assets/db.js';
+import { arrange, histWeight, pairKey, MAX_MONTHS } from './assets/rotate.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
-         copyText, printSheet, loadingHtml, ymLabel, addYM, ymFromQuery, seatLabel, classTitle, $, $$, on }
+         copyText, printSheet, loadingHtml, ymLabel, ymFromQuery, seatLabel, classTitle, $, $$, on }
   from './assets/ui.js';
 
 const DEFAULT = { blocks:2, rows:4, cols:2, mode:'closed', openAt:'', closeAt:'', published:false, disabled:[] };
@@ -52,7 +53,10 @@ const STATE_LABEL = { open:'선택 진행 중', before:'선택 대기 중', afte
 const ym = ymFromQuery();
 let ctx = null, cfg = { ...DEFAULT }, seats = {}, students = [], myClaim = null;
 let unsubCfg = null, unsubSeats = null, tick = null, moveFrom = null, busy = false, lastState = null;
-let prevOffset = 0;   // 지난 달이 남긴 순환 시작 번호
+// 지난 달들의 기록 — 앉았던 곳과 짝꿍을 피하려고 봅니다.
+let seatHist = {};   // seatHist[학생id] = { seat, desk, block, row } 각각 무게 합
+let pairHist = {};   // pairHist['a|b'] = 짝꿍이었던 무게 합
+let lastSeats = null;
 
 // ── 좌석 계산 ───────────────────────────────────────────────
 const sid = (b,r,c) => `${b}-${r}-${c}`;
@@ -224,39 +228,114 @@ function teacherSeatClick(seatId){
   };
 }
 
-// 번호순으로 자리를 돌려 배정합니다. 청소 배치의 순환 배정과 같은 방식입니다.
+// ── 지난 기록 ───────────────────────────────────────────────
+const deskOf = seatId => seatId.split('-').slice(0, 2).join('-');   // '분단-줄' = 같은 책상(짝꿍)
+
+async function loadHistory(){
+  seatHist = {}; pairHist = {}; lastSeats = null;
+  const snap = await getDocs(monthsCol());
+  const cand = snap.docs.map(d => d.id).filter(id => id < ym).sort().reverse();
+  let k = 0;
+  for(const mid of cand){
+    if(k >= MAX_MONTHS) break;
+    const ss = await getDocs(seatsCol(mid));
+    if(!ss.docs.length) continue;              // 자리를 안 쓴 달은 건너뜁니다
+    const rows = ss.docs.map(d => ({ seatId:d.id, sid:d.data().studentId })).filter(r => r.sid);
+    if(!rows.length) continue;
+    const w = histWeight(k++);
+    if(!lastSeats) lastSeats = rows;
+    const byDesk = {};
+    rows.forEach(r => {
+      const [b, rw] = r.seatId.split('-'), desk = deskOf(r.seatId);
+      const h = (seatHist[r.sid] ||= { seat:{}, desk:{}, block:{}, row:{} });
+      h.seat[r.seatId] = (h.seat[r.seatId] || 0) + w;
+      h.desk[desk]     = (h.desk[desk]     || 0) + w;
+      h.block[b]       = (h.block[b]       || 0) + w;
+      h.row[rw]        = (h.row[rw]        || 0) + w;
+      (byDesk[desk] ||= []).push(r.sid);
+    });
+    Object.values(byDesk).forEach(ids => {
+      for(let i = 0; i < ids.length; i++)
+        for(let j = i + 1; j < ids.length; j++){
+          const key = pairKey(ids[i], ids[j]);
+          pairHist[key] = (pairHist[key] || 0) + w;
+        }
+    });
+  }
+  return k;
+}
+
+// 바로 지난 달과 얼마나 겹치는지
+function overlapWith(prev, placed){
+  if(!prev) return null;
+  const was = {}, mate = new Set(), byDesk = {};
+  prev.forEach(r => { was[r.sid] = r.seatId; (byDesk[deskOf(r.seatId)] ||= []).push(r.sid); });
+  Object.values(byDesk).forEach(ids => {
+    for(let i = 0; i < ids.length; i++)
+      for(let j = i + 1; j < ids.length; j++) mate.add(pairKey(ids[i], ids[j]));
+  });
+  let sameSeat = 0, sameMate = 0;
+  const now = {};
+  placed.forEach(({ seatId, st }) => { if(was[st.id] === seatId) sameSeat++; (now[deskOf(seatId)] ||= []).push(st.id); });
+  Object.values(now).forEach(ids => {
+    for(let i = 0; i < ids.length; i++)
+      for(let j = i + 1; j < ids.length; j++) if(mate.has(pairKey(ids[i], ids[j]))) sameMate++;
+  });
+  return { sameSeat, sameMate };
+}
+
+// ── 순환 배정 ───────────────────────────────────────────────
+// 번호순으로 미는 대신, 지난 기록을 보고 앉았던 자리와 짝꿍을 피하도록 나눕니다.
 async function rotateFill(){
-  const slots = usable(), n = students.length;
+  const all = usable(), n = students.length;
   if(!n){ showToast('등록된 학생이 없습니다.'); return; }
-  if(!slots.length){ showToast('쓸 수 있는 자리가 없습니다.'); return; }
-  const fill = Math.min(slots.length, n);
-  const warn = n > slots.length
-    ? `<br><br><b style="color:var(--warn)">자리가 ${slots.length}칸인데 학생은 ${n}명입니다.</b> 이번 달에 자리를 못 받은 학생이 다음 달에 먼저 받습니다.`
-    : (slots.length > n ? `<br><br>자리가 ${slots.length - n}칸 남습니다.` : '');
+  if(!all.length){ showToast('쓸 수 있는 자리가 없습니다.'); return; }
+  // 자리가 남으면 앞에서부터 채우고 뒤를 비웁니다.
+  const slots = all.slice(0, n);
+  const warn = n > all.length
+    ? `<br><br><b style="color:var(--warn)">자리가 ${all.length}칸인데 학생은 ${n}명입니다.</b> ${n - all.length}명은 자리를 받지 못합니다.`
+    : (all.length > n ? `<br><br>뒤쪽 ${all.length - n}칸은 비워 둡니다.` : '');
   const ok = await confirmBox({ title:'자동 순환 배정',
-    message:'번호순으로 자리를 돌려 배정합니다. 지난 달 다음 순서부터 이어서 돌리므로 같은 자리가 되지 않습니다.'
+    message:'지난 몇 달 기록을 보고 <b>앉았던 자리</b>와 <b>짝꿍이었던 친구</b>를 둘 다 피하도록 나눕니다.'
       + '<br><br>지금 앉아 있는 자리는 <b>모두 지워집니다.</b>' + warn,
     okLabel:'배정하기' });
   if(!ok) return;
 
-  const base = prevOffset % n;
+  showToast('지난 기록을 보는 중...', 1500);
+  const months = await loadHistory();
+
+  const { pick } = arrange({
+    slots, people: students,
+    groupOf : deskOf,
+    slotCost: (st, seatId) => {
+      const h = seatHist[st.id];
+      if(!h) return 0;
+      const [b, r] = seatId.split('-');
+      return 6 * (h.seat[seatId]     || 0)
+           + 3 * (h.desk[deskOf(seatId)] || 0)
+           + 1 * (h.block[b]         || 0)
+           + 1 * (h.row[r]           || 0);
+    },
+    pairCost: (a, b) => 4 * (pairHist[pairKey(a.id, b.id)] || 0),
+  });
+
+  const placed = [];
+  slots.forEach((seatId, i) => { const st = pick[i]; if(st) placed.push({ seatId, st }); });
+
   try{
     const batch = writeBatch(db);
     const ss = await getDocs(seatsCol(ym));  ss.docs.forEach(d => batch.delete(d.ref));
     const cs = await getDocs(claimsCol(ym)); cs.docs.forEach(d => batch.delete(d.ref));
-    for(let i = 0; i < fill; i++){
-      const seatId = slots[i], st = students[(i + base) % n];
-      if(!st) continue;
+    placed.forEach(({ seatId, st }) => {
       batch.set(seatRef(ym, seatId), { studentId:st.id, number:st.number, name:st.name,
         uid:st.uid || null, byTeacher:true, createdAt:nowIso() });
       batch.set(claimRef(ym, st.id), { uid:st.uid || null, seatId, createdAt:nowIso() });
-    }
+    });
     await batch.commit();
-    // 다음 달은 그 다음 순서부터. 자리 수가 인원수의 배수면 제자리걸음이 되므로 한 칸 더 밀어 줍니다.
-    let next = (base + fill) % n;
-    if(next === base) next = (base + 1) % n;
-    await saveCfg({ rotateOffset: next });
-    showToast(`${fill}명 돌려 배정했습니다 ✓`);
+    const ov = overlapWith(lastSeats, placed);
+    const tail = !months ? '지난 기록이 없어 새로 나눴습니다.'
+      : ov ? `지난 달과 겹침 — 같은 자리 ${ov.sameSeat}명 · 같은 짝 ${ov.sameMate}쌍` : '';
+    showToast(`${placed.length}명 배정했습니다 ✓${tail ? ' (' + tail + ')' : ''}`, 5000);
   }catch(e){ showToast(saveErr(e)); }
 }
 
@@ -511,10 +590,6 @@ boot({ onReady: async c => {
   document.addEventListener('modal:closed', () => { if(ctx) render(); });
   students = await loadStudents();
   lastState = null;
-  try{
-    const p = await getDoc(monthRef(addYM(ym, -1)));
-    prevOffset = p.exists() ? (p.data().seating?.rotateOffset || 0) : 0;
-  }catch{ prevOffset = 0; }
 
   unsubCfg = onSnapshot(monthRef(ym), snap => {
     cfg = { ...DEFAULT, ...((snap.exists() && snap.data().seating) || {}) };
