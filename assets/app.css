@@ -111,6 +111,12 @@ input[type=text],input[type=email],input[type=number],input[type=date],input[typ
   border-radius:10px;padding:10px 12px;font-size:13.5px;width:100%;transition:border-color .18s;}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--glow);}
 textarea{resize:vertical;line-height:1.75;min-height:84px;}
+/* 페이지를 올린 시각. 구석에 조용히 둡니다. */
+.ver{position:fixed;right:10px;bottom:6px;z-index:5;font-size:10px;letter-spacing:.6px;
+  color:var(--muted);opacity:.4;font-variant-numeric:tabular-nums;user-select:text;}
+.ver:hover{opacity:.85;}
+@media print{ .ver{display:none;} }
+
 label.field{display:block;font-size:11.5px;font-weight:700;color:var(--muted);letter-spacing:.5px;margin-bottom:5px;}
 .field-row{display:flex;gap:10px;flex-wrap:wrap;}
 .field-row>div{flex:1;min-width:140px;}
