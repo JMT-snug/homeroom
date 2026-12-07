@@ -142,7 +142,12 @@ function openFind(q, onPick){
       $('#fRes').innerHTML = `<div class="small muted">${list.length}명 찾았습니다. 누르면 입력칸에 들어갑니다.</div>
         <div class="find-list">${list.map((p, i) => `<div class="find-item" data-pick="${i}">
           <b>${esc(p.name || '(이름 없음)')}</b><span>${esc(p.email)}</span></div>`).join('')}</div>`;
-      $$('[data-pick]').forEach(el => el.onclick = () => { onPick(list[Number(el.dataset.pick)]); closeModal(); });
+      // 창을 먼저 닫습니다. 닫을 때 화면을 다시 그리므로, 먼저 넣으면 넣은 값이 지워집니다.
+      $$('[data-pick]').forEach(el => el.onclick = () => {
+        const picked = list[Number(el.dataset.pick)];
+        closeModal();
+        onPick(picked);
+      });
     }catch(e){
       $('#fRes').innerHTML = `<span style="color:#FCA5A5">${esc(e.message || String(e))}</span>`;
     }
@@ -390,6 +395,8 @@ function tableHtml(){
 }
 
 function render(){
+  // 적고 있던 값은 지켜 줍니다. 다른 기기에서 명단이 바뀌어 다시 그려질 때 날아가지 않도록.
+  const keep = { id: $('#aId')?.value, name: $('#aName')?.value };
   const linked = students.filter(s => s.uid).length;
   const noMail = students.filter(s => !s.email).length;
   setApp(`
@@ -428,7 +435,9 @@ function render(){
 
   bindHeader(doSignOut);
   const nextNum = () => { let n = 1; while(students.some(s => s.number === n)) n++; return n; };
-  $('#aNum').value = nextNum();
+  $('#aNum').value  = nextNum();
+  $('#aId').value   = keep.id || '';
+  $('#aName').value = keep.name || '';
 
   on('#bFind', 'click', () => openFind($('#aName').value.trim() || $('#aId').value.trim(), p => {
     $('#aName').value = p.name || '';
