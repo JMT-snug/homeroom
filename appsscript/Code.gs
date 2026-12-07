@@ -6,7 +6,7 @@
  *
  * ── 스크립트 속성 (프로젝트 설정 > 스크립트 속성) ──────────────
  *   GEMINI_KEY    Gemini API 키            ← 절대 저장소에 넣지 마세요
- *   SHARED_TOKEN  임의의 긴 문자열          ← Firestore 의 classes/{반}/secrets/ai.token 과 같은 값
+ *   SHARED_TOKEN  임의의 긴 문자열          ← Firestore 의 config/ai.token 과 같은 값
  *   MODEL         (선택) 기본 gemini-2.5-flash
  *
  * ── 배포 ─────────────────────────────────────────────────────

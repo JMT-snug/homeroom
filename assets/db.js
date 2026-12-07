@@ -43,7 +43,9 @@ export const evNoteCol   = eid       => C('events', eid, 'teacherNotes');
 export const evNoteRef   = (eid,sid) => D('events', eid, 'teacherNotes', sid);
 export const draftsCol   = ()        => C('drafts');
 export const draftRef    = sid       => D('drafts', sid);
-export const secretRef   = ()        => D('secrets', 'ai');
+// 공유 토큰은 학급과 무관한 앱 전체 설정이라 학급 밖(루트)에 둡니다.
+// 이렇게 해야 내년에 CLASS_ID 를 바꿔도 다시 만들 필요가 없습니다.
+export const secretRef   = ()        => doc(db, 'config', 'ai');
 
 // ── 공통 조회 ───────────────────────────────────────────────
 export const isTeacherEmail = e =>
