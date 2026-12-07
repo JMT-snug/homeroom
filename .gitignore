@@ -5,3 +5,4 @@ Thumbs.db
 # 로컬 검증용 (올리지 않습니다)
 .demo/
 t-*.html
+.clasprc.json
