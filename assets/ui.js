@@ -79,6 +79,9 @@ export function navHtml(teacher){
     `<a href="${n.href}"${n.href === cur ? ' class="on"' : ''}>${n.label}</a>`).join('')}</nav>`;
 }
 
+/** 이 페이지를 언제 올렸는지. tools/stamp.mjs 가 <meta name="version"> 에 찍어 둡니다. */
+export const appVersion = () => document.querySelector('meta[name="version"]')?.content || '';
+
 export function headerHtml({ title, sub, teacher, user, student }){
   const name = teacher ? (user?.displayName || '선생님') : (student?.name || '');
   return `<div class="header">
@@ -95,7 +98,8 @@ export function headerHtml({ title, sub, teacher, user, student }){
       <span class="user-name">${esc(name)}</span>
       <button class="btn btn-ghost btn-sm" id="btnSignOut">로그아웃</button>
     </div>
-  </div>`;
+  </div>
+  ${appVersion() ? `<div class="ver" title="이 페이지를 올린 시각입니다">${esc(appVersion())}</div>` : ''}`;
 }
 export function bindHeader(onSignOut){ on('#btnSignOut', 'click', onSignOut); }
 
