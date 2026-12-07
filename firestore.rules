@@ -26,6 +26,7 @@ rules_version = '2';
 //   config/active                 지금 학급이 어느 반인지   (모두 읽기, 교사만 쓰기)
 //   classes/{반}/schedule/{일정}   학급 일정            (모두 읽기, 교사·도우미 쓰기)
 //   classes/{반}/helpers/{uid}     쓰기 권한 받은 학생   (모두 읽기, 교사만 쓰기)
+//   classes/{반}/settings/chat     Chat 알림 주소        (교사만)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -118,8 +119,12 @@ service cloud.firestore {
         }
       }
 
-      // ===== 상담 신청: 시간 칸 =====
-      // 학생은 '빈 칸을 내 것으로'(신청) 또는 '내 칸을 빈 칸으로'(취소) 만 가능합니다.
+      // 학급 설정 (Chat 알림 주소). 주소를 아는 사람은 누구나 채팅방에 글을 올릴 수 있으므로
+      // 학생에게는 읽기도 막습니다.
+      match /settings/{docId} {
+        allow read, write: if isTeacher();
+      }
+
       // 학급 일정 — 모두 읽고, 선생님과 "도우미" 학생이 씁니다.
       match /schedule/{itemId} {
         allow read:  if isAuth();
@@ -133,6 +138,8 @@ service cloud.firestore {
         allow write: if isTeacher();
       }
 
+      // ===== 상담 신청: 시간 칸 =====
+      // 학생은 '빈 칸을 내 것으로'(신청) 또는 '내 칸을 빈 칸으로'(취소) 만 가능합니다.
       match /counselSlots/{slotId} {
         allow read: if isAuth();
         allow create, delete: if isTeacher();

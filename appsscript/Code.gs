@@ -10,11 +10,13 @@
  *   MODEL         (선택) 기본 gemini-2.5-flash
  *
  * ── 알림을 쓰려면 (학급 일정 하루 전 · 내일 상담 안내) ────────
- *   CHAT_WEBHOOK          학급 Google Chat 스페이스의 웹훅 주소 (학생이 보는 공지)
- *   CHAT_WEBHOOK_TEACHER  (선택) 선생님만 있는 스페이스의 웹훅 주소 (상담 신청자 이름까지)
  *   FIREBASE_PROJECT      Firebase 프로젝트 id (예: homeroom-aeabb)
  *   SA_JSON               Firebase 서비스 계정 키 JSON 전체 (프로젝트 설정 > 서비스 계정 > 새 비공개 키)
  *   한 번만: 편집기에서 setupDailyTrigger 함수를 실행하면 매일 저녁 알림이 자동으로 나갑니다.
+ *
+ *   Chat 채팅방 주소는 여기 적지 않습니다. 학급마다 다르기 때문에
+ *   홈페이지의 [학급 일정 > ⚙ 알림 설정] 에서 선생님이 넣고, Firestore 의
+ *   classes/{학급}/settings/chat 에 저장됩니다. (CHAT_WEBHOOK 속성이 있으면 그걸 예비로 씁니다)
  *
  * ── 배포 ─────────────────────────────────────────────────────
  *   실행 계정: 나,  액세스 권한: 모든 사용자
@@ -188,14 +190,17 @@ function dailyNotify() {
 function notifyTomorrow() {
   try {
     var props = PropertiesService.getScriptProperties();
-    var hookClass = props.getProperty('CHAT_WEBHOOK');
-    var hookTeach = props.getProperty('CHAT_WEBHOOK_TEACHER');
-    if (!hookClass && !hookTeach) return { ok: false, error: '스크립트 속성에 CHAT_WEBHOOK 이 없습니다.' };
-
     var token = fsToken_();
     var active = fsDoc_(token, 'config/active');
     if (!active) return { ok: false, error: 'Firestore 에서 config/active 를 읽지 못했습니다.' };
     var classId = active.classId;
+
+    // 채팅방 주소는 학급마다 다릅니다. 선생님이 홈페이지에서 넣은 값을 먼저 봅니다.
+    var cfg = fsDoc_(token, 'classes/' + classId + '/settings/chat') || {};
+    var hookClass = chatHook_(cfg.classHook || props.getProperty('CHAT_WEBHOOK'));
+    var hookTeach = chatHook_(cfg.teacherHook || props.getProperty('CHAT_WEBHOOK_TEACHER'));
+    if (!hookClass && !hookTeach)
+      return { ok: false, error: '채팅방 주소가 없습니다. 학급 일정 페이지의 [⚙ 알림 설정] 에서 넣어주세요.' };
     var day = tomorrowStr_();
     var sent = [];
 
@@ -247,6 +252,12 @@ function notifyTomorrow() {
 }
 
 /* ── Google Chat ─────────────────────────────────────────── */
+/** Chat 웹훅 주소가 맞는지 봅니다. 엉뚱한 주소로 내용이 새 나가지 않게 하는 빗장입니다. */
+function chatHook_(v) {
+  v = String(v || '').trim();
+  return v.indexOf('https://chat.googleapis.com/') === 0 ? v : '';
+}
+
 function postChat_(webhook, text) {
   var res = UrlFetchApp.fetch(webhook, {
     method: 'post',
