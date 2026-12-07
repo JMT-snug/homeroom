@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>학생 등록 · 학급 관리 시스템</title>
-<meta name="version" content="v261208.0809">
+<meta name="version" content="v261208.0816">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .ord{display:flex;flex-direction:column;gap:1px;}
@@ -203,16 +203,24 @@ function bulkPreviewHtml(){
   const ok = bulkRows.filter(r => !r.bad).length;
   const noName = bulkRows.filter(r => !r.bad && !r.name && r.email).length;
   const noId   = bulkRows.filter(r => !r.bad && r.name && !r.email).length;
+  const pick   = bulkRows.filter(r => r.cands?.length).length;
   return `<div class="small muted" style="margin-bottom:8px">추가될 학생 <b style="color:var(--ok)">${ok}명</b>
       ${bulkRows.length - ok ? `· 건너뜀 <b style="color:var(--bad)">${bulkRows.length - ok}명</b>` : ''}
       ${noName ? `<br>이름 없는 ${noName}명은 아이디를 이름 자리에 넣어 두었다가, 주소록에서 찾거나 학생이 로그인하면 바뀝니다.` : ''}
-      ${noId ? `<br>아이디 없는 ${noId}명은 <b>🔍 아이디 채우기</b> 로 주소록에서 찾을 수 있습니다.` : ''}</div>
+      ${noId ? `<br>아이디 없는 ${noId}명은 <b>🔍 아이디 채우기</b> 로 주소록에서 찾을 수 있습니다.` : ''}
+      ${pick ? `<br><b style="color:var(--warn)">같은 이름이 여럿인 ${pick}명</b>은 아래에서 골라 주세요.` : ''}</div>
     <div style="max-height:300px;overflow:auto"><table class="tbl">
       <tr><th>번호</th><th>이름</th><th>아이디</th><th>상태</th></tr>
-      ${bulkRows.map(r => `<tr>
+      ${bulkRows.map((r, i) => `<tr>
         <td class="num">${r.number}</td><td>${esc(r.name || '—')}</td>
-        <td class="small muted">${esc(idOf(r.email) || '—')}</td>
-        <td><span class="pill ${r.bad ? 'pill-bad' : 'pill-ok'}">${r.status}</span></td>
+        <td class="small muted">${r.cands?.length && !r.email
+          ? `<select data-cand="${i}" style="padding:3px 6px;font-size:12px">
+              <option value="">${r.cands.length}명 중 고르기</option>
+              ${r.cands.map(c => `<option value="${esc(c.email)}">${esc(idOf(c.email))} · ${esc(c.name || '')}</option>`).join('')}
+            </select>`
+          : esc(idOf(r.email) || '—')}</td>
+        <td><span class="pill ${r.cands?.length && !r.email ? 'pill-warn' : r.bad ? 'pill-bad' : 'pill-ok'}">${
+          r.cands?.length && !r.email ? '고르기' : r.status}</span></td>
       </tr>`).join('')}
     </table></div>`;
 }
@@ -237,7 +245,18 @@ function openBulk(){
       <button class="btn btn-primary" id="bSave">추가하기</button>
     </div>`, { large:true });
 
-  const paint = () => { $('#bulkPrev').innerHTML = bulkPreviewHtml(); };
+  const paint = () => {
+    $('#bulkPrev').innerHTML = bulkPreviewHtml();
+    // 같은 이름이 여럿일 때 고르는 칸. 다시 그릴 때마다 새로 묶어 줍니다.
+    $$('[data-cand]').forEach(sel => sel.onchange = () => {
+      const r = bulkRows[Number(sel.dataset.cand)];
+      if(!r || !sel.value) return;
+      r.email = sel.value.toLowerCase();
+      r.cands = null;
+      restat(bulkRows);
+      paint();
+    });
+  };
   $('#bulkText').addEventListener('input', e => { bulkRows = parseBulk(e.target.value); paint(); });
   $('#bCancel').onclick = () => { bulkRows = []; closeModal(); };
 
@@ -274,18 +293,19 @@ function openBulk(){
         const list = await searchDirectory(r.name);
         const exact = list.filter(p => flat(p.name) === flat(r.name));
         const pool = exact.length ? exact : list;
-        if(pool.length > 1){ many++; continue; }
+        if(pool.length > 1){ r.cands = pool; many++; continue; }   // 동명이인 — 선생님이 고릅니다
         if(!pool.length){ none++; continue; }
         r.email = pool[0].email.toLowerCase();
+        r.cands = null;
         done++;
       }catch(e){ showToast(e.message || String(e)); break; }
     }
     btn.disabled = false; btn.textContent = '🔍 아이디 채우기';
     restat(bulkRows);
     paint();
-    const tail = [many ? `같은 이름 ${many}명은 건너뜀` : '', none ? `못 찾음 ${none}명` : ''].filter(Boolean).join(' · ');
+    const tail = [many ? `같은 이름 ${many}명은 골라 주세요` : '', none ? `못 찾음 ${none}명` : ''].filter(Boolean).join(' · ');
     showToast(done ? `${done}명 아이디를 채웠습니다 ✓${tail ? ' (' + tail + ')' : ''}`
-                   : `주소록에서 찾지 못했습니다.${tail ? ' ' + tail : ''}`, 4200);
+                   : (tail || '주소록에서 찾지 못했습니다.'), 4600);
   };
 
   $('#bSave').onclick = async () => {
