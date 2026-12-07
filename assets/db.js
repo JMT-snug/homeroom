@@ -66,7 +66,10 @@ export const secretRef   = ()        => doc(db, 'config', 'ai');
 export const isTeacherEmail = e =>
   !!e && TEACHER_EMAILS.some(t => t.toLowerCase() === String(e).toLowerCase());
 
-export const studentIdOf = n => 'student_' + String(n).padStart(2, '0');
+// 학생 문서 id 는 번호와 상관없이 고정입니다. 번호는 안의 필드일 뿐이라,
+// 명단 순서를 바꿔도 자리·상담·행사 기록이 따라 움직일 필요가 없습니다.
+export const newStudentId = () => 's_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+export const studentIdOf = n => 'student_' + String(n).padStart(2, '0');   // 예전 형식 (읽기용)
 export const nowIso = () => new Date().toISOString();
 
 export async function loadStudents(){

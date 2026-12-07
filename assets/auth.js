@@ -247,10 +247,16 @@ export function boot({ teacherOnly = false, onReady }){
         body:`<strong>${esc(user.email)}</strong> 은<br>${esc(current.title)} 명단에 없는 이메일입니다.<br><br>선생님께 등록을 요청하세요.` });
       return;
     }
-    // 첫 로그인이면 내 문서에 uid 를 붙여 둡니다 (보안 규칙이 1회만 허용)
+    // 첫 로그인이면 내 문서에 uid 를 붙여 둡니다 (보안 규칙이 1회만 허용).
+    // 선생님이 아이디만 넣어 둔 경우에는 Google 계정 이름도 이때 같이 채워집니다.
     if(!student.uid){
-      try{ await setDoc(studentRef(student.id), { uid:user.uid }, { merge:true }); student.uid = user.uid; }
-      catch(e){ console.warn('uid 연결 실패', e); }
+      const patch = { uid:user.uid };
+      const idPart = String(student.email || '').split('@')[0];
+      if(user.displayName && (!student.name || student.name === idPart)) patch.name = user.displayName;
+      try{
+        await setDoc(studentRef(student.id), patch, { merge:true });
+        Object.assign(student, patch);
+      }catch(e){ console.warn('uid 연결 실패', e); }
     }
     onReady({ user, teacher:false, student });
   });

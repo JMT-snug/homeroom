@@ -29,6 +29,9 @@ function doPost(e) {
     if (!expected) return json({ ok: false, error: '서버에 SHARED_TOKEN 이 설정되지 않았습니다.' });
     if (body.token !== expected) return json({ ok: false, error: '토큰이 맞지 않습니다. Firestore 의 토큰과 스크립트 속성을 같게 맞춰주세요.' });
 
+    // 학교 주소록 조회 (학생 등록에서 이름 ↔ ID 찾기)
+    if (body.action === 'directory') return json(lookupDirectory(body.q));
+
     var key = props.getProperty('GEMINI_KEY');
     if (!key) return json({ ok: false, error: '서버에 GEMINI_KEY 가 설정되지 않았습니다.' });
 
@@ -42,6 +45,39 @@ function doPost(e) {
     return json({ ok: true, text: text });
   } catch (err) {
     return json({ ok: false, error: String(err) });
+  }
+}
+
+/**
+ * 학교 주소록에서 사람을 찾습니다. 이름으로도, 아이디(이메일 앞부분)로도 찾습니다.
+ * 쓰려면 Apps Script 편집기에서 [서비스 +] → People API 를 추가해야 합니다.
+ * 관리자가 주소록 공유를 막아 둔 경우에는 결과가 비어 있을 수 있습니다.
+ */
+function lookupDirectory(q) {
+  q = String(q || '').trim();
+  if (!q) return { ok: false, error: '찾을 이름이나 아이디를 적어주세요.' };
+  if (typeof People === 'undefined')
+    return { ok: false, error: 'People API 가 꺼져 있습니다. Apps Script 편집기에서 [서비스 +] → People API 를 추가하세요.' };
+  try {
+    var opts = {
+      query: q,
+      readMask: 'names,emailAddresses',
+      sources: ['DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE'],
+      pageSize: 20
+    };
+    // 첫 호출은 색인을 깨우는 용도라 빈 결과가 올 수 있어, 비면 한 번 더 부릅니다.
+    var res = People.People.searchDirectoryPeople(opts);
+    if (!res || !res.people || !res.people.length) res = People.People.searchDirectoryPeople(opts);
+
+    var out = [];
+    ((res && res.people) || []).forEach(function (p) {
+      var name = (p.names && p.names.length) ? p.names[0].displayName : '';
+      var mail = (p.emailAddresses && p.emailAddresses.length) ? p.emailAddresses[0].value : '';
+      if (mail) out.push({ name: name, email: mail });
+    });
+    return { ok: true, people: out };
+  } catch (err) {
+    return { ok: false, error: '주소록을 읽지 못했습니다: ' + err };
   }
 }
 
