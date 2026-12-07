@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>학급 이벤트 · 학급 관리 시스템</title>
-<meta name="version" content="v261208.0809">
+<title>학교 행사 · 학급 관리 시스템</title>
+<meta name="version" content="v261208.0828">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .ev{display:block;text-decoration:none;color:inherit;background:var(--surface);border:1px solid var(--border);
@@ -32,6 +32,8 @@ import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, 
          loadingHtml, todayStr, fmtDateFull, $, $$, on } from './assets/ui.js';
 
 const AREAS = ['자율','진로','일반'];
+// 저장된 값은 그대로 '일반' 입니다. 화면에만 '학급 이벤트' 로 보여 줍니다.
+const areaLabel = a => a === '일반' ? '학급 이벤트' : a;
 let ctx = null, students = [], events = [], unsub = null;
 let view = 'list', cur = null, recs = {}, notes = {}, onlyEmpty = false;
 
@@ -43,8 +45,8 @@ function openEventForm(ev){
     <div class="modal-sub">영역을 <b>자율</b> 또는 <b>진로</b> 로 정해두면 생기부 자료에서 자동으로 그 항목에 모입니다.</div>
     <div class="field-row">
       <div style="flex:2"><label class="field">행사 이름</label><input type="text" id="eT" value="${esc(e.title)}" placeholder="예: 학급 자치회의, 진로 특강"></div>
-      <div style="max-width:120px"><label class="field">영역</label>
-        <select id="eA">${AREAS.map(a => `<option${a === e.area ? ' selected' : ''}>${a}</option>`).join('')}</select></div>
+      <div style="max-width:150px"><label class="field">영역</label>
+        <select id="eA">${AREAS.map(a => `<option value="${a}"${a === e.area ? ' selected' : ''}>${areaLabel(a)}</option>`).join('')}</select></div>
     </div>
     <div class="field-row" style="margin-top:10px">
       <div><label class="field">날짜</label><input type="date" id="eD" value="${e.date}"></div>
@@ -159,7 +161,7 @@ function listHtml(){
     const done = e._done ?? null;
     return `<div class="ev" data-ev="${e.id}">
       <div class="ev-head">
-        <span class="pill area-${e.area}">${e.area}</span>
+        <span class="pill area-${e.area}">${areaLabel(e.area)}</span>
         <span class="ev-title">${esc(e.title)}</span>
         <div class="grow"></div>
         <span class="small dim">${e.date ? fmtDateFull(e.date) : ''}</span>
@@ -219,17 +221,17 @@ function detailStudentHtml(){
 function render(){
   const t = ctx.teacher;
   const body = view === 'list' ? listHtml() : (t ? detailTeacherHtml() : detailStudentHtml());
-  const title = view === 'list' ? '학급 이벤트' : cur.title;
+  const title = view === 'list' ? '학교 행사' : cur.title;
 
   setApp(`
-    ${headerHtml({ title:'🎪 학급 이벤트', teacher:t, user:ctx.user, student:ctx.student })}
+    ${headerHtml({ title:'🎪 학교 행사', teacher:t, user:ctx.user, student:ctx.student })}
     <div class="wrap">
       <div class="row-between" style="margin-bottom:16px">
         <div>
           <div class="page-title" style="margin-bottom:3px">${esc(title)}</div>
           <div class="small muted">${view === 'list'
             ? '행사마다 학생 소감과 관찰을 모아 둡니다. 자율 · 진로 행사는 생기부 자료로 이어집니다.'
-            : `<span class="pill area-${cur.area}">${cur.area}</span> ${cur.date ? fmtDateFull(cur.date) : ''}${cur.place ? ' · ' + esc(cur.place) : ''}`}</div>
+            : `<span class="pill area-${cur.area}">${areaLabel(cur.area)}</span> ${cur.date ? fmtDateFull(cur.date) : ''}${cur.place ? ' · ' + esc(cur.place) : ''}`}</div>
           ${view === 'detail' && cur.description ? `<div class="small muted" style="margin-top:6px">${esc(cur.description)}</div>` : ''}
         </div>
         <div class="row">

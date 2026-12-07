@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>월별 학급 활동 · 학급 관리 시스템</title>
-<meta name="version" content="v261208.0809">
+<title>청소/자리 · 학급 관리 시스템</title>
+<meta name="version" content="v261208.0828">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .mpick{display:flex;align-items:center;gap:12px;background:var(--surface);border:1px solid var(--border);
@@ -81,9 +81,9 @@ function render(){
     : '아직 청소 구역을 만들지 않았습니다';
 
   setApp(`
-    ${headerHtml({ title:'📅 월별 학급 활동', teacher:t, user:ctx.user, student:ctx.student })}
+    ${headerHtml({ title:'🧹 청소/자리', teacher:t, user:ctx.user, student:ctx.student })}
     <div class="wrap wrap-narrow">
-      <div class="page-title">월별 학급 활동</div>
+      <div class="page-title">청소/자리</div>
       <div class="page-sub">달마다 자리와 청소 구역을 따로 정합니다. 지난 달 기록도 그대로 남아 있어요.</div>
 
       <div class="mpick">

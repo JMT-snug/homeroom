@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>학급 관리 시스템</title>
-<meta name="version" content="v261208.0809">
+<meta name="version" content="v261208.0828">
 <link rel="stylesheet" href="assets/app.css">
 </head>
 <body>
@@ -20,16 +20,16 @@ import { setApp, esc, headerHtml, bindHeader, curYM, ymLabel, todayStr,
          openModal, closeModal, showToast, on } from './assets/ui.js';
 
 const PAGES = [
-  { href:'monthly.html', em:'📅', tone:'var(--c-month)', title:'월별 학급 활동',
+  { href:'monthly.html', em:'🧹', tone:'var(--c-month)', title:'청소/자리',
     desc:'달마다 자리 배치와 청소 구역을 정하고, 지난 달 기록도 그대로 남습니다.',
     tag:'자리 · 청소', teacherOnly:false },
   { href:'schedule.html', em:'🗓', tone:'var(--c-sched)', title:'학급 일정',
-    desc:'수행평가 · 시험 · 행사 · 준비물을 달력으로 함께 봅니다. 하루 전 채팅방 알림.',
+    desc:'수행평가 · 시험 · 행사 · 급식 · 준비물을 달력으로 함께 봅니다. 하루 전 채팅방 알림.',
     tag:'모두 보기', teacherOnly:false },
   { href:'counseling.html', em:'💬', tone:'var(--c-counsel)', title:'상담',
     desc:'학생은 상담 시간을 신청하고, 선생님은 상담 내용을 기록합니다.',
     tag:'신청 · 기록', teacherOnly:false },
-  { href:'events.html', em:'🎪', tone:'var(--c-event)', title:'학급 이벤트',
+  { href:'events.html', em:'🎪', tone:'var(--c-event)', title:'학교 행사',
     desc:'행사를 만들고 행사마다 학생 소감과 관찰 기록을 모읍니다.',
     tag:'행사별 기록', teacherOnly:false },
   { href:'records.html', em:'📘', tone:'var(--c-record)', title:'생기부 자료',
@@ -168,7 +168,7 @@ async function upcoming(){
 }
 
 const KIND_COLOR = { '수행평가':'#F87171', '시험':'#FB923C', '행사':'#A78BFA',
-                     '준비물':'#34D399', '제출':'#38BDF8', '기타':'#94A3B8' };
+                     '급식':'#FBBF24', '준비물':'#34D399', '제출':'#38BDF8', '기타':'#94A3B8' };
 
 function schedHtml(list){
   if(!list.length) return '';

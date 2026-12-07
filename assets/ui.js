@@ -63,10 +63,10 @@ export function confirmBox({ title, message = '', okLabel = '확인', danger = f
 // ── 네비게이션 ──────────────────────────────────────────────
 export const NAV = [
   { href:'index.html',      label:'🏠 홈',        teacher:false },
-  { href:'monthly.html',    label:'📅 월별 활동', teacher:false },
+  { href:'monthly.html',    label:'🧹 청소/자리', teacher:false },
   { href:'schedule.html',   label:'🗓 학급 일정', teacher:false },
   { href:'counseling.html', label:'💬 상담',      teacher:false },
-  { href:'events.html',     label:'🎪 학급 이벤트', teacher:false },
+  { href:'events.html',     label:'🎪 학교 행사', teacher:false },
   { href:'records.html',    label:'📘 생기부',    teacher:true  },
   { href:'student.html',    label:'👥 학생 등록', teacher:true  },
 ];
