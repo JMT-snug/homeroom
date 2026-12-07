@@ -26,7 +26,7 @@ export const FIREBASE_CONFIG = {
 
 // 생기부 초안 생성용 Apps Script 웹앱 주소.
 // 배포 후 .../exec 로 끝나는 주소를 붙여넣으세요. (Gemini 키는 여기 넣지 않습니다)
-export const AI_ENDPOINT = '';
+export const AI_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwCmh0Q3uqquE53k0gCt3fgEnbCW2_fitGqLq3hm8EucU2VKZlz_OK9AAINO2Z-pOav/exec';
 
 export const FIREBASE_READY = !String(FIREBASE_CONFIG.apiKey).startsWith('PASTE');
 export const AI_READY = /^https:\/\/script\.google\.com\/.+\/exec/.test(AI_ENDPOINT);
