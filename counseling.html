@@ -6,29 +6,53 @@
 <title>상담 · 학급 관리 시스템</title>
 <link rel="stylesheet" href="assets/app.css">
 <style>
-.day{display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid var(--border);padding:11px 4px;}
-.day:last-child{border-bottom:none;}
-.day-label{width:116px;flex:none;font-size:13px;font-weight:700;padding-top:5px;}
-.day-label.today{color:var(--accent);}
-.day-label.sun{color:#FCA5A5;}
-.day-label.sat{color:#93C5FD;}
-.day-label small{display:block;font-weight:400;font-size:11px;color:var(--dim);}
-.day-slots{display:flex;gap:7px;flex-wrap:wrap;flex:1;}
-.slot{border:1px solid var(--border2);background:var(--surface2);border-radius:9px;padding:7px 11px;font-size:12.5px;
-  color:var(--text);font-family:'Noto Sans KR',sans-serif;transition:all .15s;}
-.slot.free{border-style:dashed;}
-.slot.free.click{cursor:pointer;}
-.slot.free.click:hover{border-color:var(--glow);border-style:solid;}
-.slot.busy{background:rgba(99,102,241,.18);border-color:rgba(129,140,248,.45);}
-.slot.mine{background:rgba(52,211,153,.2);border-color:#34D399;cursor:pointer;}
-.slot .who{font-size:10.5px;color:var(--muted);display:block;}
-.day-acts{display:flex;gap:5px;flex:none;}
+/* ── 달력 ───────────────────────────────────────────────── */
+.cal{border:1px solid var(--border);border-radius:14px;overflow:hidden;background:var(--surface);}
+.cal-top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap;}
+.cal-range{font-size:15px;font-weight:700;color:var(--glow);}
+.cal-head{display:grid;grid-template-columns:repeat(7,1fr);background:rgba(255,255,255,.03);border-bottom:1px solid var(--border);}
+.cal-h{text-align:center;font-size:11px;font-weight:900;color:var(--muted);padding:7px 2px;letter-spacing:1px;}
+.cal-h.sun{color:#FCA5A5;} .cal-h.sat{color:#93C5FD;}
+.cal-row{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid var(--border);}
+.cal-row:first-of-type{border-top:none;}
+.cal-cell{border-right:1px solid var(--border);min-height:96px;padding:5px 5px 7px;position:relative;}
+.cal-cell:last-child{border-right:none;}
+.cal-cell.past{background:rgba(0,0,0,.18);}
+.cal-cell.today{box-shadow:inset 0 0 0 2px rgba(45,212,191,.35);}
+.cal-cell.pastable:hover{background:rgba(45,212,191,.08);}
+.cal-date{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11.5px;font-weight:900;
+  color:var(--muted);margin-bottom:4px;min-height:17px;}
+.cal-cell.sun .cal-date{color:#FCA5A5;} .cal-cell.sat .cal-date{color:#93C5FD;}
+.cal-cell.today .cal-date{color:var(--glow);}
+.cal-tools{display:flex;gap:1px;opacity:0;transition:opacity .12s;}
+.cal-cell:hover .cal-tools{opacity:1;}
+.cal-tools button{background:transparent;border:none;color:var(--muted);cursor:pointer;font-size:11px;padding:1px 3px;border-radius:5px;line-height:1.3;}
+.cal-tools button:hover{background:rgba(255,255,255,.1);color:var(--text);}
+.cal-slots{display:flex;flex-direction:column;gap:3px;}
+.cslot{display:block;width:100%;text-align:left;border:1px solid var(--border2);background:var(--surface2);border-radius:7px;
+  padding:3px 6px;font-size:11px;color:var(--text);font-family:'Noto Sans KR',sans-serif;line-height:1.35;transition:all .12s;}
+.cslot em{display:block;font-style:normal;font-size:9.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.cslot.free{border-style:dashed;}
+.cslot.free.click{cursor:pointer;} .cslot.free.click:hover{border-style:solid;border-color:var(--glow);}
+.cslot.busy{background:rgba(99,102,241,.18);border-color:rgba(129,140,248,.45);}
+.cslot.mine{background:rgba(52,211,153,.2);border-color:#34D399;cursor:pointer;}
+.cslot.del{cursor:pointer;} .cslot.del:hover{border-color:#F87171;color:#FCA5A5;}
+.copybar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:rgba(45,212,191,.1);
+  border:1px solid rgba(45,212,191,.35);border-radius:11px;padding:9px 13px;margin-bottom:11px;font-size:13px;}
+/* ── 상담 기록 ──────────────────────────────────────────── */
 .log{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:10px;}
 .log-head{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:8px;}
 .log-body{font-size:13.5px;line-height:1.85;white-space:pre-wrap;}
-.chips{display:flex;gap:6px;flex-wrap:wrap;max-height:200px;overflow:auto;padding:2px;}
-.chip{font-size:12.5px;border:1px solid var(--border2);background:var(--surface2);border-radius:999px;padding:6px 12px;color:var(--text);cursor:pointer;}
-.chip.on{background:rgba(99,102,241,.25);border-color:var(--glow);font-weight:700;}
+.who-wrap{max-height:290px;overflow:auto;border:1px solid var(--border);border-radius:11px;}
+.who-tbl{width:100%;border-collapse:collapse;font-size:13px;}
+.who-tbl th{position:sticky;top:0;background:var(--surface2);z-index:1;font-size:11px;font-weight:900;color:var(--muted);
+  letter-spacing:.5px;padding:8px 6px;border-bottom:1px solid var(--border);}
+.who-tbl td{padding:5px 6px;border-bottom:1px solid var(--border);text-align:center;}
+.who-tbl td.nm{text-align:left;}
+.who-tbl tr:last-child td{border-bottom:none;}
+.who-tbl tr.on{background:rgba(99,102,241,.12);}
+.who-tbl input{width:17px;height:17px;accent-color:var(--primary);cursor:pointer;}
+.who-sum{font-size:12.5px;color:var(--muted);margin:7px 2px 0;}
 </style>
 </head>
 <body>
@@ -40,56 +64,66 @@ import { db, getDocs, setDoc, deleteDoc, onSnapshot, query, where, runTransactio
          slotsCol, slotRef, resvCol, resvRef, logsCol, logRef, loadStudents, nowIso, saveErr }
   from './assets/db.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
-         loadingHtml, todayStr, dstr, addDays, fmtDate, fmtDateFull, toMin, toTime, pad,
+         loadingHtml, todayStr, dstr, addDays, fmtDate, fmtDateFull, toMin, toTime,
          $, $$, on } from './assets/ui.js';
 
 let ctx = null, students = [], slots = [], resv = {}, logs = [];
-let tab = 'apply', anchor = '', copied = null, unsubSlots = null, unsubLogs = null, busy = false;
+let tab = 'apply', anchor = '', copied = null, unsubSlots = null, unsubLogs = null;
 
+const WEEKS = 4;                       // 달력에 한 번에 보여 줄 주 수
+const DOW = ['일','월','화','수','목','금','토'];
 const slotId = (d,t) => `${d}_${t}`;
+const dowOf = ds => { const [y,m,d] = ds.split('-').map(Number); return new Date(y, m-1, d).getDay(); };
+
 function sundayOf(ds){
   const [y,m,d] = ds.split('-').map(Number);
   const t = new Date(y, m-1, d);
   t.setDate(t.getDate() - t.getDay());
   return dstr(t.getFullYear(), t.getMonth()+1, t.getDate());
 }
-const rangeDays = () => Array.from({ length:28 }, (_, i) => addDays(anchor, i));
+const rangeDays = () => Array.from({ length:WEEKS*7 }, (_, i) => addDays(anchor, i));
 const slotsOf = d => slots.filter(s => s.date === d).sort((a,b) => a.time.localeCompare(b.time));
 
-// ── 신청 ────────────────────────────────────────────────────
+// ── 신청 / 취소 (선착순) ────────────────────────────────────
 async function reserve(s){
-  if(busy) return;
+  if(!s) return;
   const mine = Object.values(resv).filter(r => r.uid === ctx.user.uid && r.date >= todayStr());
-  if(mine.length >= 2){ showToast('예약은 한 번에 2개까지 할 수 있어요.'); return; }
-  if(!await confirmBox({ title:'상담을 신청할까요?',
-    message:`<b>${fmtDateFull(s.date)} ${s.time}</b><br>신청한 뒤에도 취소할 수 있어요.`, okLabel:'신청하기' })) return;
-  busy = true;
+  if(mine.length >= 3){ showToast('신청은 한 번에 3건까지입니다.'); return; }
+  if(!await confirmBox({ title:`${fmtDateFull(s.date)} ${s.time}`, message:'이 시간에 상담을 신청할까요?', okLabel:'신청' })) return;
   try{
     await runTransaction(db, async tx => {
       const ref = slotRef(s.id);
-      const cur = await tx.get(ref);
-      if(!cur.exists()) throw new Error('없어진 시간입니다.');
-      if(cur.data().taken) throw new Error('방금 다른 친구가 신청했어요.');
-      tx.set(ref, { date:s.date, time:s.time, taken:true });
-      tx.set(resvRef(s.id), { uid:ctx.user.uid, studentId:ctx.student.id,
-        number:ctx.student.number, name:ctx.student.name, date:s.date, time:s.time, createdAt:nowIso() });
+      const snap = await tx.get(ref);
+      if(!snap.exists()) throw new Error('선생님이 지운 시간입니다.');
+      if(snap.data().taken) throw new Error('방금 다른 친구가 먼저 신청했습니다.');
+      tx.update(ref, { taken:true });
+      tx.set(resvRef(s.id), { date:s.date, time:s.time, uid:ctx.user.uid,
+        studentId:ctx.student.id, number:ctx.student.number, name:ctx.student.name, createdAt:nowIso() });
     });
     showToast('신청했습니다 ✓');
-  }catch(e){ showToast(e.message?.includes('방금') || e.message?.includes('없어진') ? e.message : saveErr(e)); }
-  busy = false;
+  }catch(e){ showToast(e.message || saveErr(e)); }
 }
 
 async function cancel(s){
-  if(!await confirmBox({ title:'예약을 취소할까요?',
-    message:`<b>${fmtDateFull(s.date)} ${s.time}</b> 예약이 사라집니다.`, okLabel:'취소하기', danger:true })) return;
+  if(!await confirmBox({ title:'신청을 취소할까요?',
+    message:`${fmtDateFull(s.date)} ${s.time}`, okLabel:'취소하기', danger:true })) return;
   try{
     await runTransaction(db, async tx => {
-      tx.set(slotRef(s.id), { date:s.date, time:s.time, taken:false });
+      const ref = slotRef(s.id);
+      const snap = await tx.get(ref);
+      if(snap.exists()) tx.update(ref, { taken:false });
       tx.delete(resvRef(s.id));
     });
     showToast('취소했습니다 ✓');
   }catch(e){ showToast(saveErr(e)); }
 }
+
+// ── 시간 만들기 (교사) ──────────────────────────────────────
+const timesBetween = (from, to, step) => {
+  const a = toMin(from), b = toMin(to), out = [];
+  for(let m = a; m + step <= b; m += step) out.push(toTime(m));
+  return out;
+};
 
 function openAddSlots(date){
   openModal(`
@@ -107,28 +141,98 @@ function openAddSlots(date){
     </div>`);
   $('#sCancel').onclick = closeModal;
   $('#sOk').onclick = async () => {
-    const from = toMin($('#aFrom').value), to = toMin($('#aTo').value), step = Number($('#aStep').value);
-    if(!(to > from)){ showToast('끝 시각이 시작보다 빨라요.'); return; }
-    const times = [];
-    for(let m = from; m + step <= to; m += step) times.push(toTime(m));
+    const times = timesBetween($('#aFrom').value, $('#aTo').value, Number($('#aStep').value));
     if(!times.length){ showToast('만들 수 있는 칸이 없습니다.'); return; }
-    await writeSlots(date, times);
-    closeModal(); showToast(`${times.length}칸 만들었습니다 ✓`);
+    const n = await writeSlots(date, times);
+    closeModal(); showToast(n ? `${n}칸 만들었습니다 ✓` : '이미 모두 있는 시간입니다.');
   };
 }
 
+/** 기간 · 요일 · 시간대를 한 번에 — 일괄 일정 등록 */
+function openBulkSlots(){
+  const from = todayStr(), to = addDays(todayStr(), 13);
+  openModal(`
+    <div class="modal-title">일괄 일정 등록</div>
+    <div class="modal-sub">기간과 요일을 고르면 그 기간의 해당 요일마다 상담 칸을 한 번에 만듭니다.
+      이미 있는 시간은 건너뜁니다.</div>
+    <div class="field-row">
+      <div><label class="field">시작일</label><input type="date" id="bFrom" value="${from}"></div>
+      <div><label class="field">종료일</label><input type="date" id="bTo" value="${to}"></div>
+    </div>
+    <label class="field" style="margin-top:12px">요일</label>
+    <div class="row" style="flex-wrap:wrap;gap:4px">
+      ${DOW.map((d, i) => `<label class="check${i >= 1 && i <= 5 ? ' on' : ''}" data-dowlbl="${i}">
+        <input type="checkbox" data-dow="${i}" ${i >= 1 && i <= 5 ? 'checked' : ''}> ${d}</label>`).join('')}
+    </div>
+    <div class="field-row" style="margin-top:12px">
+      <div><label class="field">시작</label><input type="time" id="bStart" value="15:00"></div>
+      <div><label class="field">끝</label><input type="time" id="bEnd" value="17:00"></div>
+      <div><label class="field">한 칸 길이(분)</label>
+        <select id="bStep"><option>10</option><option>15</option><option selected>20</option><option>30</option><option>40</option></select></div>
+    </div>
+    <div class="panel" id="bPrev" style="margin-top:13px;padding:12px 14px"></div>
+    <div class="modal-acts">
+      <button class="btn btn-ghost" id="bCancel">취소</button>
+      <button class="btn btn-primary" id="bOk">만들기</button>
+    </div>`, { large:true });
+
+  const plan = () => {
+    const f = $('#bFrom').value, t = $('#bTo').value;
+    const days = [];
+    const picked = new Set($$('[data-dow]').filter(c => c.checked).map(c => Number(c.dataset.dow)));
+    const times = timesBetween($('#bStart').value, $('#bEnd').value, Number($('#bStep').value));
+    if(f && t && t >= f && picked.size && times.length){
+      for(let d = f, i = 0; d <= t && i < 400; d = addDays(d, 1), i++)
+        if(picked.has(dowOf(d))) days.push(d);
+    }
+    return { days, times };
+  };
+  const paint = () => {
+    const { days, times } = plan();
+    const exist = new Set(slots.map(s => s.id));
+    const total = days.reduce((n, d) => n + times.filter(t => !exist.has(slotId(d, t))).length, 0);
+    $('#bPrev').innerHTML = !days.length || !times.length
+      ? '<div class="small muted">기간 · 요일 · 시간을 고르면 여기에 미리보기가 나옵니다.</div>'
+      : `<div class="small"><b style="color:var(--glow)">${days.length}일</b> × 하루 <b style="color:var(--glow)">${times.length}칸</b>
+           → 새로 만들 칸 <b style="color:var(--glow)">${total}개</b></div>
+         <div class="tiny muted" style="margin-top:6px">${days.slice(0, 8).map(d => fmtDate(d) + '(' + DOW[dowOf(d)] + ')').join(' · ')}${days.length > 8 ? ` … 외 ${days.length - 8}일` : ''}</div>
+         <div class="tiny muted" style="margin-top:3px">${times.slice(0, 10).join(' · ')}${times.length > 10 ? ' …' : ''}</div>`;
+  };
+  $$('[data-dow]').forEach(c => c.addEventListener('change', () => {
+    document.querySelector(`[data-dowlbl="${c.dataset.dow}"]`).classList.toggle('on', c.checked);
+    paint();
+  }));
+  ['#bFrom','#bTo','#bStart','#bEnd','#bStep'].forEach(s => $(s).addEventListener('change', paint));
+  paint();
+
+  $('#bCancel').onclick = closeModal;
+  $('#bOk').onclick = async () => {
+    const { days, times } = plan();
+    if(!days.length || !times.length){ showToast('기간 · 요일 · 시간을 확인하세요.'); return; }
+    $('#bOk').disabled = true; $('#bOk').textContent = '만드는 중...';
+    let made = 0;
+    for(const d of days) made += await writeSlots(d, times);
+    closeModal();
+    showToast(made ? `${days.length}일에 ${made}칸 만들었습니다 ✓` : '이미 모두 있는 시간입니다.');
+  };
+}
+
+/** 그 날에 없는 시간만 새로 만듭니다. 만든 개수를 돌려줍니다. */
 async function writeSlots(date, times){
   try{
-    const batch = writeBatch(db);
     const exist = new Set(slotsOf(date).map(s => s.time));
-    times.filter(t => !exist.has(t)).forEach(t =>
-      batch.set(slotRef(slotId(date, t)), { date, time:t, taken:false }));
+    const add = times.filter(t => !exist.has(t));
+    if(!add.length) return 0;
+    const batch = writeBatch(db);
+    add.forEach(t => batch.set(slotRef(slotId(date, t)), { date, time:t, taken:false }));
     await batch.commit();
-  }catch(e){ showToast(saveErr(e)); }
+    return add.length;
+  }catch(e){ showToast(saveErr(e)); return 0; }
 }
 
 async function clearDay(date){
   const list = slotsOf(date);
+  if(!list.length) return;
   const taken = list.filter(s => s.taken).length;
   if(!await confirmBox({ title:`${fmtDate(date)} 시간을 모두 지울까요?`,
     message: taken ? `<b style="color:var(--warn)">예약된 상담 ${taken}건도 함께 사라집니다.</b>` : '빈 칸 ' + list.length + '개가 사라집니다.',
@@ -142,44 +246,101 @@ async function clearDay(date){
 }
 
 async function deleteSlot(s){
+  if(!s) return;
   if(s.taken && !await confirmBox({ title:'예약된 칸입니다',
     message:`<b>${esc(resv[s.id]?.name || '')}</b> 학생의 예약이 함께 사라집니다.`, okLabel:'그래도 삭제', danger:true })) return;
   try{ await deleteDoc(resvRef(s.id)).catch(() => {}); await deleteDoc(slotRef(s.id)); showToast('삭제했습니다 ✓'); }
   catch(e){ showToast(saveErr(e)); }
 }
 
+/** 복사해 둔 시간을 여러 주에 걸쳐 같은 요일에 붙여넣습니다. */
+function openRepeat(){
+  openModal(`
+    <div class="modal-title">매주 반복</div>
+    <div class="modal-sub"><b>${fmtDateFull(copied.date)}</b> 의 ${copied.times.length}칸을
+      다음 주부터 같은 요일(${DOW[dowOf(copied.date)]})에 반복해서 만듭니다.</div>
+    <div class="field-row">
+      <div style="max-width:120px"><label class="field">몇 주</label>
+        <input type="number" id="rN" value="4" min="1" max="20"></div>
+    </div>
+    <div class="modal-acts">
+      <button class="btn btn-ghost" id="rCancel">취소</button>
+      <button class="btn btn-primary" id="rOk">만들기</button>
+    </div>`);
+  $('#rCancel').onclick = closeModal;
+  $('#rOk').onclick = async () => {
+    const n = Number($('#rN').value);
+    if(!(n >= 1 && n <= 20)){ showToast('1~20 사이로 적어주세요.'); return; }
+    const src = copied;
+    let made = 0;
+    for(let k = 1; k <= n; k++) made += await writeSlots(addDays(src.date, 7*k), src.times);
+    copied = null; closeModal();
+    showToast(made ? `${n}주 반복 — ${made}칸 만들었습니다 ✓` : '이미 모두 있는 시간입니다.');
+  };
+}
+
+// ── 달력 그리기 ─────────────────────────────────────────────
+function cellHtml(d){
+  const t = ctx.teacher, today = todayStr();
+  const list = slotsOf(d);
+  const dow = dowOf(d);
+  const [, m, dd] = d.split('-');
+  const label = (dd === '01' || d === anchor) ? `${Number(m)}/${Number(dd)}` : String(Number(dd));
+  const past = d < today;
+
+  const chips = list.map(s => {
+    const r = resv[s.id];
+    if(t) return `<button class="cslot del ${s.taken ? 'busy' : 'free'}" data-del="${s.id}" title="누르면 삭제">${s.time}
+      <em>${s.taken ? esc(r ? r.number + '번 ' + r.name : '예약됨') : '비어 있음'}</em></button>`;
+    if(r && r.uid === ctx.user.uid)
+      return `<button class="cslot mine" data-cancel="${s.id}">${s.time}<em>내 예약 · 취소</em></button>`;
+    if(s.taken) return `<span class="cslot busy">${s.time}<em>예약됨</em></span>`;
+    if(past) return `<span class="cslot free">${s.time}<em>지난 날</em></span>`;
+    return `<button class="cslot free click" data-resv="${s.id}">${s.time}<em>신청하기</em></button>`;
+  }).join('');
+
+  const tools = t ? `<span class="cal-tools">
+      <button data-add="${d}" title="시간 만들기">＋</button>
+      ${list.length ? `<button data-copy="${d}" title="이 날 복사">📋</button>` : ''}
+      ${copied ? `<button data-paste="${d}" title="붙여넣기">📥</button>` : ''}
+      ${list.length ? `<button data-clear="${d}" title="이 날 모두 지우기">✕</button>` : ''}
+    </span>` : '';
+
+  const cls = ['cal-cell', dow === 0 ? 'sun' : dow === 6 ? 'sat' : '',
+    d === today ? 'today' : '', past ? 'past' : '', t && copied ? 'pastable' : ''].filter(Boolean).join(' ');
+
+  return `<div class="${cls}" data-date="${d}">
+    <div class="cal-date"><span>${label}</span>${tools}</div>
+    <div class="cal-slots">${chips}</div>
+  </div>`;
+}
+
+function calHtml(){
+  const days = rangeDays();
+  const head = DOW.map((h, i) => `<div class="cal-h ${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${h}</div>`).join('');
+  let rows = '';
+  for(let w = 0; w < WEEKS; w++)
+    rows += `<div class="cal-row">${days.slice(w*7, w*7+7).map(cellHtml).join('')}</div>`;
+  return `<div class="cal">
+    <div class="cal-top">
+      <span class="cal-range">${fmtDate(anchor)} ~ ${fmtDate(addDays(anchor, WEEKS*7 - 1))}</span>
+      <div class="row">
+        <button class="btn btn-ghost btn-sm" id="bPrevW">‹ 지난주</button>
+        <button class="btn btn-ghost btn-sm" id="bToday">이번 주</button>
+        <button class="btn btn-ghost btn-sm" id="bNextW">다음 주 ›</button>
+      </div>
+    </div>
+    <div class="cal-head">${head}</div>
+    ${rows}
+  </div>`;
+}
+
 function applyHtml(){
   const t = ctx.teacher, today = todayStr();
-  const days = rangeDays().filter(d => t || (d >= today && slotsOf(d).length));
   const mine = Object.values(resv).filter(r => r.uid === ctx?.user?.uid && r.date >= today)
     .sort((a,b) => (a.date + a.time).localeCompare(b.date + b.time));
-
-  const dayHtml = d => {
-    const list = slotsOf(d);
-    if(!t && !list.length) return '';
-    const dow = new Date(...d.split('-').map((x,i) => i === 1 ? Number(x)-1 : Number(x))).getDay();
-    const cls = d === today ? 'today' : dow === 0 ? 'sun' : dow === 6 ? 'sat' : '';
-    return `<div class="day">
-      <div class="day-label ${cls}">${fmtDate(d)}<small>${d === today ? '오늘' : ''}</small></div>
-      <div class="day-slots">
-        ${list.map(s => {
-          const r = resv[s.id];
-          const isMine = !t && r && r.uid === ctx.user.uid;
-          if(t) return `<button class="slot ${s.taken ? 'busy' : 'free'}" data-del="${s.id}" title="누르면 삭제">
-              ${s.time}<span class="who">${s.taken ? esc(r ? r.number + '번 ' + r.name : '예약됨') : '비어 있음'}</span></button>`;
-          if(isMine) return `<button class="slot mine" data-cancel="${s.id}">${s.time}<span class="who">내 예약 · 누르면 취소</span></button>`;
-          if(s.taken) return `<span class="slot busy">${s.time}<span class="who">예약됨</span></span>`;
-          return `<button class="slot free click" data-resv="${s.id}">${s.time}<span class="who">신청하기</span></button>`;
-        }).join('') || '<span class="small dim" style="padding:7px 0">— 없음 —</span>'}
-      </div>
-      ${t ? `<div class="day-acts">
-        <button class="btn btn-ghost btn-sm" data-add="${d}">＋</button>
-        ${list.length ? `<button class="btn btn-ghost btn-sm" data-copy="${d}">복사</button>` : ''}
-        ${copied ? `<button class="btn btn-ghost btn-sm" data-paste="${d}">붙여넣기</button>` : ''}
-        ${list.length ? `<button class="btn btn-ghost btn-sm" data-clear="${d}">✕</button>` : ''}
-      </div>` : ''}
-    </div>`;
-  };
+  const openCnt = slots.filter(s => s.date >= today && !s.taken).length;
+  const bookCnt = slots.filter(s => s.date >= today && s.taken).length;
 
   return `
     ${!t ? `<div class="panel" style="margin-bottom:16px">
@@ -188,46 +349,80 @@ function applyHtml(){
           <div><b>${fmtDateFull(r.date)} ${r.time}</b></div>
           <button class="btn btn-ghost btn-sm" data-cancel="${slotId(r.date, r.time)}">취소</button>
         </div>`).join('')
-        : '<div class="small muted">아직 신청한 상담이 없습니다. 아래에서 원하는 시간을 고르세요.</div>'}
+        : '<div class="small muted">아직 신청한 상담이 없습니다. 달력에서 원하는 시간을 누르세요.</div>'}
     </div>` : ''}
 
-    <div class="panel">
-      <div class="row-between" style="margin-bottom:10px">
-        <div class="row">
-          <button class="btn btn-ghost btn-sm" id="bPrevW">‹ 지난 4주</button>
-          <span class="small muted">${fmtDate(anchor)} ~ ${fmtDate(addDays(anchor, 27))}</span>
-          <button class="btn btn-ghost btn-sm" id="bNextW">다음 4주 ›</button>
-        </div>
-        ${t && copied ? `<span class="pill pill-info">복사됨: ${copied.length}칸 (붙여넣을 날을 고르세요)</span>` : ''}
-      </div>
-      ${days.map(dayHtml).join('') || '<div class="empty"><span class="em">📅</span>지금은 신청할 수 있는 시간이 없습니다.<br>선생님이 시간을 열면 여기에 나타납니다.</div>'}
+    ${t ? `<div class="row" style="margin-bottom:11px;flex-wrap:wrap">
+      <button class="btn btn-primary" id="bBulk">🗓 일괄 일정 등록</button>
+      <div class="grow"></div>
+      <span class="pill pill-ok">빈 칸 ${openCnt}</span>
+      <span class="pill pill-info">예약됨 ${bookCnt}</span>
+    </div>` : ''}
+
+    ${t && copied ? `<div class="copybar">
+      📋 <b>${fmtDate(copied.date)}</b> 의 ${copied.times.length}칸 복사 중 — 붙여넣을 날짜의 📥 를 누르세요
+      <div class="grow"></div>
+      <button class="btn btn-ghost btn-sm" id="bRepeat">🔁 매주 반복</button>
+      <button class="btn btn-ghost btn-sm" id="bCopyDone">완료</button>
+    </div>` : ''}
+
+    ${calHtml()}
+
+    <div class="small muted" style="margin-top:10px">
+      ${t ? '날짜 칸에 마우스를 올리면 ＋(시간 만들기) · 📋(이 날 복사) · ✕(모두 지우기) 가 나옵니다. 시간 칸을 누르면 그 칸이 삭제됩니다.'
+          : '초록색은 내 예약입니다. 누르면 취소할 수 있습니다. 신청은 한 번에 3건까지입니다.'}
     </div>`;
 }
 
-// ── 기록 ────────────────────────────────────────────────────
+// ── 상담 기록 ───────────────────────────────────────────────
+/** 기록 한 건의 참여자 표. 예전 형식(studentIds + target)도 읽어 줍니다. */
+function attendOf(l){
+  if(l?.attend) return l.attend;
+  const a = {};
+  (l?.studentIds || []).forEach(id => { a[id] = { s:!!l?.target?.student, p:!!l?.target?.parent }; });
+  return a;
+}
+
 function openLogForm(log){
   const edit = !!log;
-  const l = log || { date:todayStr(), place:'', target:{ student:true, parent:false }, studentIds:[], summary:'', detail:'', followUp:'' };
-  const sel = new Set(l.studentIds || []);
+  const l = log || { date:todayStr(), place:'', summary:'', detail:'', followUp:'' };
+  const att = JSON.parse(JSON.stringify(attendOf(log)));
+
+  const rows = () => students.map(s => {
+    const a = att[s.id] || {};
+    return `<tr class="${a.s || a.p ? 'on' : ''}" data-row="${s.id}">
+      <td class="nm" style="width:46px">${s.number}</td>
+      <td class="nm">${esc(s.name)}</td>
+      <td style="width:62px"><input type="checkbox" data-who="s" data-sid="${s.id}" ${a.s ? 'checked' : ''}></td>
+      <td style="width:62px"><input type="checkbox" data-who="p" data-sid="${s.id}" ${a.p ? 'checked' : ''}></td>
+    </tr>`;
+  }).join('');
+
   openModal(`
     <div class="modal-title">${edit ? '상담 기록 수정' : '상담 기록하기'}</div>
-    <div class="modal-sub">학생과 학부모를 함께 체크하면 동석 상담으로, 학생을 여러 명 고르면 단체 상담으로 기록됩니다.</div>
+    <div class="modal-sub">상담한 사람에 체크하세요. 한 학생의 <b>학생·학부모</b>를 함께 체크하면 동석 상담,
+      여러 학생을 체크하면 단체 상담으로 기록됩니다.</div>
 
     <div class="field-row">
       <div><label class="field">날짜</label><input type="date" id="lDate" value="${l.date}"></div>
       <div><label class="field">장소 (선택)</label><input type="text" id="lPlace" value="${esc(l.place || '')}" placeholder="교실, 상담실, 전화 등"></div>
     </div>
 
-    <label class="field" style="margin-top:12px">상담 대상</label>
-    <div class="row">
-      <label class="check${l.target?.student ? ' on' : ''}" id="tgS"><input type="checkbox" id="cS" ${l.target?.student ? 'checked' : ''}> 학생</label>
-      <label class="check${l.target?.parent ? ' on' : ''}" id="tgP"><input type="checkbox" id="cP" ${l.target?.parent ? 'checked' : ''}> 학부모</label>
+    <div class="row-between" style="margin-top:13px;align-items:flex-end">
+      <label class="field" style="margin:0">상담한 사람</label>
+      <div class="row" style="gap:4px">
+        <button class="btn btn-ghost btn-sm" data-all="s">학생 전체</button>
+        <button class="btn btn-ghost btn-sm" data-all="p">학부모 전체</button>
+        <button class="btn btn-ghost btn-sm" data-all="x">모두 해제</button>
+      </div>
     </div>
-
-    <label class="field" style="margin-top:12px">참여 학생 <span id="selCnt" class="dim">(${sel.size}명)</span></label>
-    <div class="chips" id="stuChips">
-      ${students.map(s => `<button class="chip${sel.has(s.id) ? ' on' : ''}" data-s="${s.id}">${s.number} ${esc(s.name)}</button>`).join('')}
+    <div class="who-wrap" style="margin-top:7px">
+      <table class="who-tbl">
+        <thead><tr><th style="text-align:left">번호</th><th style="text-align:left">이름</th><th>학생</th><th>학부모</th></tr></thead>
+        <tbody id="whoBody">${rows() || '<tr><td colspan="4" class="small muted" style="padding:16px">먼저 학생을 등록하세요.</td></tr>'}</tbody>
+      </table>
     </div>
+    <div class="who-sum" id="whoSum"></div>
 
     <div style="margin-top:12px"><label class="field">요약 한 줄</label>
       <input type="text" id="lSum" value="${esc(l.summary || '')}" placeholder="예: 교우 관계 어려움, 진로 고민"></div>
@@ -242,14 +437,34 @@ function openLogForm(log){
       <button class="btn btn-primary" id="lSave">저장</button>
     </div>`, { large:true });
 
-  const syncCheck = (box, lbl) => { const b = $(box); b.addEventListener('change', () => $(lbl).classList.toggle('on', b.checked)); };
-  syncCheck('#cS', '#tgS'); syncCheck('#cP', '#tgP');
-  $$('[data-s]').forEach(b => b.onclick = () => {
-    const id = b.dataset.s;
-    sel.has(id) ? sel.delete(id) : sel.add(id);
-    b.classList.toggle('on');
-    $('#selCnt').textContent = `(${sel.size}명)`;
+  const clean = () => Object.keys(att).forEach(k => { if(!att[k]?.s && !att[k]?.p) delete att[k]; });
+  const sum = () => {
+    clean();
+    const ids = Object.keys(att);
+    const sN = ids.filter(i => att[i].s).length, pN = ids.filter(i => att[i].p).length;
+    $('#whoSum').innerHTML = ids.length
+      ? `학생 <b style="color:var(--glow)">${sN}명</b> · 학부모 <b style="color:var(--glow)">${pN}명</b>
+         <span class="dim">(${ids.length > 1 ? '단체' : '개별'} 상담으로 저장됩니다)</span>`
+      : '<span class="dim">아직 아무도 고르지 않았습니다.</span>';
+  };
+  const bind = () => {
+    $$('[data-who]').forEach(c => c.onchange = () => {
+      const id = c.dataset.sid;
+      att[id] = { ...(att[id] || { s:false, p:false }), [c.dataset.who]: c.checked };
+      document.querySelector(`[data-row="${id}"]`).classList.toggle('on', !!(att[id].s || att[id].p));
+      sum();
+    });
+  };
+  const repaintRows = () => { $('#whoBody').innerHTML = rows(); bind(); sum(); };
+
+  bind(); sum();
+  $$('[data-all]').forEach(b => b.onclick = () => {
+    const k = b.dataset.all;
+    if(k === 'x') Object.keys(att).forEach(id => delete att[id]);
+    else students.forEach(s => { att[s.id] = { ...(att[s.id] || { s:false, p:false }), [k]:true }; });
+    repaintRows();
   });
+
   $('#lCancel').onclick = closeModal;
   if($('#lDel')) $('#lDel').onclick = async () => {
     if(!await confirmBox({ title:'이 상담 기록을 지울까요?', message:'되돌릴 수 없습니다.', okLabel:'삭제', danger:true })) return;
@@ -257,20 +472,22 @@ function openLogForm(log){
     catch(e){ showToast(saveErr(e)); }
   };
   $('#lSave').onclick = async () => {
+    clean();
+    const ids = Object.keys(att);
     const data = {
       date: $('#lDate').value,
       place: $('#lPlace').value.trim(),
-      target: { student: $('#cS').checked, parent: $('#cP').checked },
-      studentIds: [...sel],
-      kind: sel.size > 1 ? '단체' : '개별',
+      attend: att,
+      studentIds: ids,
+      target: { student: ids.some(i => att[i].s), parent: ids.some(i => att[i].p) },
+      kind: ids.length > 1 ? '단체' : '개별',
       summary: $('#lSum').value.trim(),
       detail: $('#lDetail').value.trim(),
       followUp: $('#lFollow').value.trim(),
       updatedAt: nowIso(),
     };
     if(!data.date){ showToast('날짜를 고르세요.'); return; }
-    if(!data.studentIds.length){ showToast('참여 학생을 한 명 이상 고르세요.'); return; }
-    if(!data.target.student && !data.target.parent){ showToast('상담 대상(학생/학부모)을 고르세요.'); return; }
+    if(!ids.length){ showToast('상담한 사람을 한 명 이상 고르세요.'); return; }
     if(!data.summary && !data.detail){ showToast('요약이나 내용을 적어주세요.'); return; }
     try{
       const id = log?.id || `log_${Date.now()}`;
@@ -287,6 +504,13 @@ function logsHtml(){
     .filter(l => !logFilter || (l.studentIds || []).includes(logFilter))
     .sort((a,b) => (b.date || '').localeCompare(a.date || ''));
   const nameOf = id => { const s = students.find(x => x.id === id); return s ? `${s.number}번 ${s.name}` : '(삭제된 학생)'; };
+  const whoLine = l => {
+    const a = attendOf(l);
+    return Object.keys(a).map(id => {
+      const tag = [a[id].s ? '학생' : '', a[id].p ? '학부모' : ''].filter(Boolean).join('·');
+      return `${esc(nameOf(id))}<span class="dim">(${tag})</span>`;
+    }).join(' · ');
+  };
 
   return `
     <div class="panel" style="margin-bottom:14px">
@@ -313,7 +537,7 @@ function logsHtml(){
         <div class="grow"></div>
         <button class="btn btn-ghost btn-sm" data-edit="${l.id}">수정</button>
       </div>
-      <div class="small muted" style="margin-bottom:7px">${(l.studentIds || []).map(nameOf).map(esc).join(' · ')}</div>
+      <div class="small muted" style="margin-bottom:7px">${whoLine(l)}</div>
       ${l.summary ? `<div style="font-weight:700;margin-bottom:5px">${esc(l.summary)}</div>` : ''}
       ${l.detail ? `<div class="log-body">${esc(l.detail)}</div>` : ''}
       ${l.followUp ? `<div class="small" style="margin-top:9px;padding-top:9px;border-top:1px solid var(--border);color:#FCD34D">후속: ${esc(l.followUp)}</div>` : ''}
@@ -339,8 +563,9 @@ function render(){
   bindHeader(doSignOut);
   $$('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
 
-  on('#bPrevW', 'click', () => { anchor = addDays(anchor, -28); render(); });
-  on('#bNextW', 'click', () => { anchor = addDays(anchor, 28); render(); });
+  on('#bPrevW', 'click', () => { anchor = addDays(anchor, -7); render(); });
+  on('#bNextW', 'click', () => { anchor = addDays(anchor, 7); render(); });
+  on('#bToday', 'click', () => { anchor = sundayOf(todayStr()); render(); });
 
   $$('[data-resv]').forEach(b => b.onclick = () => reserve(slots.find(s => s.id === b.dataset.resv)));
   $$('[data-cancel]').forEach(b => b.onclick = () => {
@@ -348,14 +573,23 @@ function render(){
     const s = slots.find(x => x.id === id) || { id, date:id.split('_')[0], time:id.split('_')[1] };
     cancel(s);
   });
-  $$('[data-add]').forEach(b => b.onclick = () => openAddSlots(b.dataset.add));
+
+  on('#bBulk', 'click', openBulkSlots);
+  on('#bRepeat', 'click', openRepeat);
+  on('#bCopyDone', 'click', () => { copied = null; render(); });
+  $$('[data-add]').forEach(b => b.onclick = e => { e.stopPropagation(); openAddSlots(b.dataset.add); });
   $$('[data-del]').forEach(b => b.onclick = () => deleteSlot(slots.find(s => s.id === b.dataset.del)));
-  $$('[data-clear]').forEach(b => b.onclick = () => clearDay(b.dataset.clear));
-  $$('[data-copy]').forEach(b => b.onclick = () => { copied = slotsOf(b.dataset.copy).map(s => s.time); render(); showToast(`${copied.length}칸 복사했습니다`); });
-  $$('[data-paste]').forEach(b => b.onclick = async () => {
-    if(!copied?.length) return;
-    await writeSlots(b.dataset.paste, copied);
-    showToast('붙여넣었습니다 ✓');
+  $$('[data-clear]').forEach(b => b.onclick = e => { e.stopPropagation(); clearDay(b.dataset.clear); });
+  $$('[data-copy]').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    copied = { date:b.dataset.copy, times:slotsOf(b.dataset.copy).map(s => s.time) };
+    render(); showToast(`${copied.times.length}칸 복사했습니다`);
+  });
+  $$('[data-paste]').forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    if(!copied?.times?.length) return;
+    const n = await writeSlots(b.dataset.paste, copied.times);
+    showToast(n ? `${n}칸 붙여넣었습니다 ✓` : '이미 모두 있는 시간입니다.');
   });
 
   on('#bNewLog', 'click', () => openLogForm(null));

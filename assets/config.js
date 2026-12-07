@@ -12,6 +12,9 @@ export const CLASS_ID    = '2026-1-2';
 export const CLASS_TITLE = '1학년 2반';
 export const SCHOOL_YEAR = 2026;
 
+// 학생 아이디 뒤에 붙는 학교 도메인. 학생 등록에서 아이디만 적으면 이게 붙습니다.
+export const STUDENT_DOMAIN = 'snu-g.ms.kr';
+
 export const TEACHER_EMAILS = [
   'rapidwing@snu-g.ms.kr',
 ];

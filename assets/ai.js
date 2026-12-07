@@ -20,10 +20,9 @@ async function aiToken(){
  *   number 학생 번호 (이름·이메일은 보내지 않습니다)
  *   items  [{ kind, title, date, text }]
  */
-export async function generateDraft({ area, number, chars = 500, tone = '담백한 관찰 기록체', items = [] }){
+/** Apps Script 웹앱에 한 번 다녀옵니다. 토큰은 여기서 붙입니다. */
+async function callScript(payload){
   if(!AI_READY) throw new Error('config.js 의 AI_ENDPOINT 가 비어 있습니다. Apps Script 를 배포하고 주소를 넣어주세요.');
-  if(!items.length) throw new Error('초안에 쓸 자료가 없습니다. 먼저 행사 기록이나 상담 기록을 남겨주세요.');
-
   const token = await aiToken();
   let res;
   try{
@@ -31,7 +30,7 @@ export async function generateDraft({ area, number, chars = 500, tone = '담백�
       method: 'POST',
       // Apps Script 는 OPTIONS(사전 요청)를 처리하지 못하므로 text/plain 으로 보냅니다
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ token, area, number, chars, tone, items }),
+      body: JSON.stringify({ token, ...payload }),
     });
   }catch(e){
     throw new Error('Apps Script 에 연결하지 못했습니다. 웹앱 주소와 배포 상태를 확인하세요.');
@@ -39,9 +38,29 @@ export async function generateDraft({ area, number, chars = 500, tone = '담백�
   let data;
   try{ data = await res.json(); }
   catch{ throw new Error('Apps Script 응답을 읽지 못했습니다. 배포 설정(액세스: 모든 사용자)을 확인하세요.'); }
+  if(!data.ok) throw new Error(data.error || '요청에 실패했습니다.');
+  return data;
+}
 
-  if(!data.ok) throw new Error(data.error || '초안 생성에 실패했습니다.');
+/**
+ * generateDraft({ area, number, chars, tone, items })
+ *   area   '자율' | '진로' | '종합'
+ *   number 학생 번호 (이름·이메일은 보내지 않습니다)
+ *   items  [{ kind, title, date, text }]
+ */
+export async function generateDraft({ area, number, chars = 500, tone = '담백한 관찰 기록체', items = [] }){
+  if(!items.length) throw new Error('초안에 쓸 자료가 없습니다. 먼저 행사 기록이나 상담 기록을 남겨주세요.');
+  const data = await callScript({ area, number, chars, tone, items });
   return String(data.text || '').trim();
+}
+
+/**
+ * 학교 주소록에서 사람을 찾습니다. 이름으로도, 아이디로도 찾습니다.
+ * 돌려주는 값: [{ name, email }]
+ */
+export async function searchDirectory(q){
+  const data = await callScript({ action:'directory', q });
+  return data.people || [];
 }
 
 export function resetTokenCache(){ tokenCache = null; }
