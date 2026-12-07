@@ -36,7 +36,7 @@
 .cslot.free.click{cursor:pointer;} .cslot.free.click:hover{border-style:solid;border-color:var(--glow);}
 .cslot.busy{background:rgba(99,102,241,.18);border-color:rgba(129,140,248,.45);}
 .cslot.mine{background:rgba(52,211,153,.2);border-color:#34D399;cursor:pointer;}
-.cslot.del{cursor:pointer;} .cslot.del:hover{border-color:#F87171;color:#FCA5A5;}
+.cslot.tap{cursor:pointer;} .cslot.tap:hover{border-color:var(--glow);}
 .pick-row{display:grid;gap:9px;margin:4px 0 2px;}
 .pick{display:block;width:100%;text-align:left;border:1px solid var(--border2);background:var(--surface2);
   border-radius:10px;padding:11px 13px;cursor:pointer;font-family:'Noto Sans KR',sans-serif;color:var(--text);}
@@ -283,6 +283,75 @@ async function deleteSlot(s){
   catch(e){ showToast(saveErr(e)); }
 }
 
+/**
+ * 교사가 시간 칸을 눌렀을 때. 학생을 지정해 예약을 넣거나, 비우거나, 칸을 지웁니다.
+ * 학부모가 전화로 신청하는 경우처럼 학생이 직접 신청하지 않는 때를 위한 것입니다.
+ */
+function openSlotEdit(s){
+  if(!s) return;
+  const r = resv[s.id] || null;
+  const who0 = whoOf(r);
+  const opt = st => `<option value="${st.id}"${r && r.studentId === st.id ? ' selected' : ''}>`
+    + esc(st.number + '번 ' + (st.name || '(이름 없음)')) + '</option>';
+
+  openModal(`
+    <div class="modal-title">${fmtDateFull(s.date)} ${s.time}</div>
+    <div class="modal-sub">선생님이 직접 예약을 넣거나 뺄 수 있습니다.
+      <b>학생 상담</b>으로 넣으면 그 학생에게도 알림이 갑니다. 학부모 상담은 알림이 가지 않습니다.</div>
+
+    <label class="field">누구와</label>
+    <select id="vStu">
+      <option value="">— 비어 있음 (예약 없음) —</option>
+      ${students.map(opt).join('')}
+    </select>
+
+    <label class="field" style="margin-top:12px">상담 대상</label>
+    <div class="row" style="gap:5px">
+      ${[['student','🙋 학생'],['parent','👪 학부모']].map(([v, l]) =>
+        `<label class="check${who0 === v ? ' on' : ''}" data-wholbl="${v}">
+          <input type="radio" name="vWho" value="${v}" ${who0 === v ? 'checked' : ''}> ${l}</label>`).join('')}
+    </div>
+
+    <div class="modal-acts">
+      <button class="btn btn-danger" id="vDel">이 칸 삭제</button>
+      <div class="grow"></div>
+      <button class="btn btn-ghost" id="vNo">취소</button>
+      <button class="btn btn-primary" id="vOk">저장</button>
+    </div>`);
+
+  $$('[data-wholbl]').forEach(l => l.addEventListener('change', () =>
+    $$('[data-wholbl]').forEach(x => x.classList.toggle('on', x.querySelector('input').checked))));
+  $('#vNo').onclick = closeModal;
+  $('#vDel').onclick = () => { closeModal(); deleteSlot(s); };
+
+  $('#vOk').onclick = async () => {
+    const sid = $('#vStu').value;
+    const who = ($('input[name="vWho"]:checked') || {}).value || 'student';
+    try{
+      if(!sid){
+        if(r){
+          await deleteDoc(resvRef(s.id));
+          await setDoc(slotRef(s.id), { date:s.date, time:s.time, taken:false }, { merge:true });
+          showToast('예약을 비웠습니다 ✓');
+        }
+        closeModal();
+        return;
+      }
+      const st = students.find(x => x.id === sid);
+      if(!st){ showToast('그 학생을 찾지 못했습니다.'); return; }
+      await setDoc(resvRef(s.id), {
+        date:s.date, time:s.time, who,
+        uid: st.uid || null,                 // 아직 로그인한 적 없으면 비어 있습니다
+        studentId: st.id, number: st.number, name: st.name || '',
+        byTeacher: true, createdAt: r?.createdAt || nowIso()
+      });
+      await setDoc(slotRef(s.id), { date:s.date, time:s.time, taken:true }, { merge:true });
+      showToast(`${st.number}번 ${st.name || ''} ${who === 'parent' ? '학부모 ' : ''}상담으로 넣었습니다 ✓`);
+      closeModal();
+    }catch(e){ showToast(saveErr(e)); }
+  };
+}
+
 /** 복사해 둔 시간을 여러 주에 걸쳐 같은 요일에 붙여넣습니다. */
 function openRepeat(){
   openModal(`
@@ -320,7 +389,7 @@ function cellHtml(d){
 
   const chips = list.map(s => {
     const r = resv[s.id];
-    if(t) return `<button class="cslot del ${s.taken ? 'busy' : 'free'}" data-del="${s.id}" title="누르면 삭제">${s.time}
+    if(t) return `<button class="cslot tap ${s.taken ? 'busy' : 'free'}" data-slot="${s.id}" title="누르면 예약을 넣거나 뺍니다">${s.time}
       <em>${s.taken ? esc(r ? r.number + '번 ' + r.name + (whoOf(r) === 'parent' ? ' · 학부모' : '') : '예약됨') : '비어 있음'}</em></button>`;
     if(r && r.uid === ctx.user.uid)
       return `<button class="cslot mine" data-cancel="${s.id}">${s.time}<em>내 예약 · 취소</em></button>`;
@@ -401,7 +470,7 @@ function applyHtml(){
     ${calHtml()}
 
     <div class="small muted" style="margin-top:10px">
-      ${t ? '날짜 칸에 마우스를 올리면 ＋(시간 만들기) · 📋(이 날 복사) · ✕(모두 지우기) 가 나옵니다. 시간 칸을 누르면 그 칸이 삭제됩니다.'
+      ${t ? '날짜 칸에 마우스를 올리면 ＋(시간 만들기) · 📋(이 날 복사) · ✕(모두 지우기) 가 나옵니다. 시간 칸을 누르면 선생님이 직접 예약을 넣거나 뺄 수 있습니다.'
           : '초록색은 내 예약입니다. 누르면 취소할 수 있습니다. 신청은 한 번에 3건까지입니다.'}
     </div>`;
 }
@@ -617,7 +686,7 @@ function render(){
   on('#bRepeat', 'click', openRepeat);
   on('#bCopyDone', 'click', () => { copied = null; render(); });
   $$('[data-add]').forEach(b => b.onclick = e => { e.stopPropagation(); openAddSlots(b.dataset.add); });
-  $$('[data-del]').forEach(b => b.onclick = () => deleteSlot(slots.find(s => s.id === b.dataset.del)));
+  $$('[data-slot]').forEach(b => b.onclick = () => openSlotEdit(slots.find(s => s.id === b.dataset.slot)));
   $$('[data-clear]').forEach(b => b.onclick = e => { e.stopPropagation(); clearDay(b.dataset.clear); });
   $$('[data-copy]').forEach(b => b.onclick = e => {
     e.stopPropagation();
