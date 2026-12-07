@@ -46,7 +46,7 @@
 
 <script type="module">
 import { boot, doSignOut, can } from './assets/auth.js';
-import { setDoc, deleteDoc, onSnapshot, schedCol, schedRef, nowIso, saveErr } from './assets/db.js';
+import { getDoc, setDoc, deleteDoc, onSnapshot, schedCol, schedRef, chatCfgRef, nowIso, saveErr } from './assets/db.js';
 import { notifyNow } from './assets/ai.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
          loadingHtml, todayStr, dstr, addDays, curYM, ymLabel, addYM, fmtDate, fmtDateFull,
@@ -63,7 +63,7 @@ const KINDS = {
 const DOW = ['일','월','화','수','목','금','토'];
 const colorOf = k => KINDS[k] || KINDS['기타'];
 
-let ctx = null, items = [], ym = curYM(), unsub = null;
+let ctx = null, items = [], ym = curYM(), unsub = null, chat = null;
 
 const dowOf = ds => { const [y,m,d] = ds.split('-').map(Number); return new Date(y, m-1, d).getDay(); };
 const lastDay = ym => { const [y,m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
@@ -172,6 +172,61 @@ function openView(item){
   if($('#vEdit')) $('#vEdit').onclick = () => openForm(item);
 }
 
+// ── 알림 설정 (교사 전용) ───────────────────────────────────
+const CHAT_HOST = 'https://chat.googleapis.com/';
+const okHook = v => !v || v.startsWith(CHAT_HOST);
+
+async function loadChat(){
+  if(!ctx.teacher) return;
+  try{
+    const d = await getDoc(chatCfgRef());
+    chat = d.exists() ? d.data() : {};
+  }catch(e){ console.warn('알림 설정을 읽지 못했습니다', e); chat = {}; }
+}
+
+function openChatCfg(){
+  const c = chat || {};
+  openModal(`
+    <div class="modal-title">알림 설정</div>
+    <div class="modal-sub">학급 Google Chat 스페이스의 <b>웹훅 주소</b>를 넣으면,
+      일정 하루 전과 내일 상담 안내가 그 채팅방에 자동으로 올라갑니다.<br>
+      받는 법: Chat 스페이스 이름 옆 ▾ → <b>앱 및 통합</b> → <b>웹훅 추가</b> → 이름 짓고 주소 복사</div>
+
+    <div style="margin-top:12px"><label class="field">학급 채팅방 주소 (학생이 보는 공지)</label>
+      <input type="text" id="cClass" value="${esc(c.classHook || '')}" placeholder="https://chat.googleapis.com/v1/spaces/..."></div>
+
+    <div style="margin-top:12px"><label class="field">교사 전용 채팅방 주소 (선택)</label>
+      <input type="text" id="cTeach" value="${esc(c.teacherHook || '')}" placeholder="https://chat.googleapis.com/v1/spaces/..."></div>
+    <div class="small muted" style="margin-top:7px">
+      상담 안내는 학급 채팅방에 <b>시간만</b> 올라갑니다. 교사 전용 방을 넣어 두면 그쪽에만
+      <b>누가 신청했는지</b>까지 올라갑니다. 비워 두면 이름은 어디에도 올라가지 않습니다.</div>
+
+    <div class="panel" style="margin-top:14px;padding:12px 14px">
+      <div class="small muted">학급마다 채팅방이 다르므로 이 주소는 <b>지금 학급에만</b> 저장됩니다.
+        새 학년에 새 학급을 시작하면 새 주소를 한 번 더 넣으시면 됩니다.</div>
+    </div>
+
+    <div class="modal-acts">
+      <button class="btn btn-ghost" id="cCancel">취소</button>
+      <button class="btn btn-primary" id="cSave">저장</button>
+    </div>`, { large:true });
+
+  $('#cCancel').onclick = closeModal;
+  $('#cSave').onclick = async () => {
+    const classHook = $('#cClass').value.trim();
+    const teacherHook = $('#cTeach').value.trim();
+    if(!okHook(classHook) || !okHook(teacherHook)){
+      showToast('주소는 ' + CHAT_HOST + ' 로 시작해야 합니다.', 5000); return;
+    }
+    try{
+      await setDoc(chatCfgRef(), { classHook, teacherHook, updatedAt:nowIso() }, { merge:true });
+      chat = { classHook, teacherHook };
+      closeModal();
+      showToast(classHook ? '저장했습니다 ✓ 알림 테스트로 확인해 보세요' : '주소를 비웠습니다 (알림이 나가지 않습니다)', 4000);
+    }catch(e){ showToast(saveErr(e)); }
+  };
+}
+
 // ── 화면 ────────────────────────────────────────────────────
 function calHtml(){
   const w = can(ctx, 'schedule'), today = todayStr();
@@ -238,7 +293,9 @@ function render(){
 
       ${w ? `<div class="row" style="margin-bottom:11px;flex-wrap:wrap">
         <button class="btn btn-primary" id="bAdd">＋ 일정 추가</button>
-        ${ctx.teacher ? '<button class="btn btn-ghost" id="bTest">📢 알림 테스트</button>' : ''}
+        ${ctx.teacher ? `<button class="btn btn-ghost" id="bCfg">⚙ 알림 설정
+          <span class="pill ${chat?.classHook ? 'pill-ok' : 'pill-off'}" style="margin-left:5px">${chat?.classHook ? '켜짐' : '꺼짐'}</span></button>
+          <button class="btn btn-ghost" id="bTest">📢 알림 테스트</button>` : ''}
         <div class="grow"></div>
         ${Object.keys(KINDS).map(k => `<span class="ktag" style="--k:${colorOf(k)}">${k}</span>`).join('')}
       </div>` : ''}
@@ -254,7 +311,9 @@ function render(){
   on('#bNext', 'click', () => { ym = addYM(ym, 1); render(); });
   on('#bNow', 'click', () => { ym = curYM(); render(); });
   on('#bAdd', 'click', () => openForm(null, ym === curYM() ? todayStr() : ym + '-01'));
+  on('#bCfg', 'click', openChatCfg);
   on('#bTest', 'click', async () => {
+    if(!chat?.classHook){ showToast('먼저 ⚙ 알림 설정에서 채팅방 주소를 넣어주세요.', 4000); return; }
     showToast('보내는 중...');
     try{ const r = await notifyNow(); showToast(r.msg || '보냈습니다 ✓', 5000); }
     catch(e){ showToast(e.message || String(e), 6000); }
@@ -267,10 +326,11 @@ function render(){
   if(w) $$('[data-day]').forEach(c => c.onclick = () => openForm(null, c.dataset.day));
 }
 
-boot({ onReady: c => {
+boot({ onReady: async c => {
   ctx = c;
   setApp(loadingHtml());
   document.addEventListener('modal:closed', () => { if(ctx) render(); });
+  await loadChat();
   if(unsub) unsub();
   unsub = onSnapshot(schedCol(), snap => {
     items = snap.docs.map(d => ({ id:d.id, ...d.data() }));
