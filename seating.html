@@ -468,6 +468,7 @@ function startTick(){
 boot({ onReady: async c => {
   ctx = c;
   setApp(loadingHtml());
+  document.addEventListener('modal:closed', () => { if(ctx) render(); });
   students = await loadStudents();
   lastState = null;
 

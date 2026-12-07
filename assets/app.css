@@ -8,7 +8,7 @@
   --text:#EDF1F7; --muted:#8592A6; --dim:#5C6880;
   --ok:#34D399; --warn:#FBBF24; --bad:#F87171;
   --c-month:#FB923C; --c-counsel:#2DD4BF; --c-event:#A78BFA;
-  --c-record:#38BDF8; --c-roster:#F472B6; --c-clean:#4ADE80;
+  --c-record:#38BDF8; --c-roster:#F472B6; --c-clean:#4ADE80; --c-sched:#F59E0B;
   --radius:16px;
 }
 *{margin:0;padding:0;box-sizing:border-box;}

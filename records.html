@@ -241,6 +241,7 @@ function render(){
 boot({ teacherOnly:true, onReady: async c => {
   ctx = c;
   setApp(loadingHtml());
+  document.addEventListener('modal:closed', () => { if(ctx) render(); });
   students = await loadStudents();
   try{ events = (await getDocs(eventsCol())).docs.map(d => ({ id:d.id, ...d.data() })); }
   catch(e){ events = []; }

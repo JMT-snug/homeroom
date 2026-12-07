@@ -13,7 +13,7 @@
 import { boot, doSignOut, currentClass, isViewingPast,
          listClasses, startNewClass, viewClass } from './assets/auth.js';
 import { getDoc, getDocs, query, where, monthRef, seatsCol, claimRef,
-         slotsCol, resvCol, eventsCol, studentsCol, loadStudents } from './assets/db.js';
+         slotsCol, resvCol, eventsCol, studentsCol, schedCol, loadStudents } from './assets/db.js';
 import { setApp, esc, headerHtml, bindHeader, curYM, ymLabel, todayStr,
          fmtDate, seatLabel, loadingHtml, classTitle, classYear,
          openModal, closeModal, showToast, on } from './assets/ui.js';
@@ -22,6 +22,9 @@ const PAGES = [
   { href:'monthly.html', em:'📅', tone:'var(--c-month)', title:'월별 학급 활동',
     desc:'달마다 자리 배치와 청소 구역을 정하고, 지난 달 기록도 그대로 남습니다.',
     tag:'자리 · 청소', teacherOnly:false },
+  { href:'schedule.html', em:'🗓', tone:'var(--c-sched)', title:'학급 일정',
+    desc:'수행평가 · 시험 · 행사 · 준비물을 달력으로 함께 봅니다. 하루 전 채팅방 알림.',
+    tag:'모두 보기', teacherOnly:false },
   { href:'counseling.html', em:'💬', tone:'var(--c-counsel)', title:'상담',
     desc:'학생은 상담 시간을 신청하고, 선생님은 상담 내용을 기록합니다.',
     tag:'신청 · 기록', teacherOnly:false },
@@ -151,7 +154,42 @@ function bindClassPanel(){
     b.addEventListener('click', () => viewClass(b.dataset.id)));
 }
 
-function render({ user, teacher, student }, stats, classes = []){
+/** 오늘 이후 가장 가까운 일정 몇 개 */
+async function upcoming(){
+  try{
+    const today = todayStr();
+    const s = await getDocs(schedCol());
+    return s.docs.map(d => ({ id:d.id, ...d.data() }))
+      .filter(it => (it.endDate || it.date) >= today)
+      .sort((a,b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))
+      .slice(0, 3);
+  }catch(e){ console.warn(e); return []; }
+}
+
+const KIND_COLOR = { '수행평가':'#F87171', '시험':'#FB923C', '행사':'#A78BFA',
+                     '준비물':'#34D399', '제출':'#38BDF8', '기타':'#94A3B8' };
+
+function schedHtml(list){
+  if(!list.length) return '';
+  const today = todayStr();
+  const dday = d => {
+    const [y,m,dd] = d.split('-').map(Number), [ty,tm,td] = today.split('-').map(Number);
+    const n = Math.round((new Date(y,m-1,dd) - new Date(ty,tm-1,td)) / 86400000);
+    return n === 0 ? '오늘' : n === 1 ? '내일' : `D-${n}`;
+  };
+  return `<div class="section-title">다가오는 일정</div>
+    <div class="panel">
+      ${list.map(it => `<div class="row-between" style="padding:7px 0">
+        <div><b>${esc(it.title)}</b>
+          <span class="small" style="color:${KIND_COLOR[it.kind] || '#94A3B8'};margin-left:6px">${esc(it.kind || '')}</span>
+          <div class="tiny muted">${fmtDate(it.date)}${it.time ? ' ' + it.time : ''}</div></div>
+        <span class="pill ${dday(it.date) === '오늘' ? 'pill-warn' : 'pill-info'}">${dday(it.date)}</span>
+      </div>`).join('')}
+      <div style="text-align:right;margin-top:4px"><a class="small" href="schedule.html">전체 일정 보기 →</a></div>
+    </div>`;
+}
+
+function render({ user, teacher, student }, stats, classes = [], sched = []){
   const list = PAGES.filter(p => teacher || !p.teacherOnly);
   const name = teacher ? (user.displayName || '선생님') : student.name;
 
@@ -186,6 +224,7 @@ function render({ user, teacher, student }, stats, classes = []){
         ? `${classYear()}학년도 ${esc(classTitle())} 학급 관리 시스템입니다. 관리할 곳을 고르세요.`
         : '하고 싶은 활동을 골라보세요.'}</div>
       ${board}
+      ${schedHtml(sched)}
       <div class="section-title">${teacher ? '페이지' : '우리 반 활동'}</div>
       <div class="cards">${list.map(cardHtml).join('')}</div>
       ${teacher ? classPanelHtml(classes) : ''}
@@ -206,7 +245,8 @@ boot({ onReady: async ctx => {
   setApp(loadingHtml());
   const stats = ctx.teacher ? await teacherStats() : await studentStats(ctx.student, ctx.user.uid);
   const classes = ctx.teacher ? await listClasses().catch(() => []) : [];
-  render(ctx, stats, classes);
+  const sched = await upcoming();
+  render(ctx, stats, classes, sched);
 }});
 </script>
 </body>

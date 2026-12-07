@@ -54,6 +54,12 @@ export async function generateDraft({ area, number, chars = 500, tone = '담백�
   return String(data.text || '').trim();
 }
 
+/** 내일 일정 · 상담 안내를 지금 한 번 보냅니다 (설정이 잘 됐는지 확인용). */
+export async function notifyNow(){
+  const data = await callScript({ action:'notify' });
+  return { msg: data.msg || '보냈습니다 ✓' };
+}
+
 /**
  * 학교 주소록에서 사람을 찾습니다. 이름으로도, 아이디로도 찾습니다.
  * 돌려주는 값: [{ name, email }]

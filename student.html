@@ -28,14 +28,14 @@ import { boot, doSignOut } from './assets/auth.js';
 import { db, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, query, where, orderBy, writeBatch,
          studentsCol, studentRef, monthsCol, seatsCol, seatRef, claimRef,
          slotRef, resvCol, resvRef, logsCol, logRef, eventsCol, evRecRef, evNoteRef,
-         draftRef, newStudentId, nowIso, saveErr } from './assets/db.js';
+         draftRef, helpersCol, helperRef, newStudentId, nowIso, saveErr } from './assets/db.js';
 import { STUDENT_DOMAIN, AI_READY } from './assets/config.js';
 import { searchDirectory } from './assets/ai.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal,
          confirmBox, copyText, classTitle, $, $$, on, loadingHtml } from './assets/ui.js';
 
 const MAX_NUMBER = 60;
-let ctx = null, students = [], unsub = null, bulkRows = [];
+let ctx = null, students = [], helpers = {}, unsub = null, unsubH = null, bulkRows = [];
 
 const validEmail = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 /** 아이디만 적으면 학교 도메인을 붙입니다. 이미 주소면 그대로 씁니다. */
@@ -264,7 +264,13 @@ function openEdit(st){
         <input type="text" id="eId" value="${esc(idOf(st.email))}" placeholder="hong1234"></div>
       ${AI_READY ? '<button class="btn btn-ghost" id="eFind">🔍 주소록</button>' : ''}
     </div>
-    <div class="small muted" style="margin-top:10px">
+    <label class="field" style="margin-top:14px">도우미 권한</label>
+    ${st.uid
+      ? `<label class="check${helpers[st.uid] ? ' on' : ''}" id="eHelpL">
+           <input type="checkbox" id="eHelp" ${helpers[st.uid] ? 'checked' : ''}> 학급 일정을 올리고 고칠 수 있게 (반장 · 서기 등)</label>`
+      : '<div class="small dim">이 학생이 한 번 로그인한 뒤에 줄 수 있습니다.</div>'}
+
+    <div class="small muted" style="margin-top:14px">
       로그인 연결: ${st.uid ? '<span class="pill pill-ok">연결됨</span>' : '<span class="pill pill-off">아직 로그인 안 함</span>'}
       ${st.uid ? '<button class="btn btn-ghost btn-sm" id="eUnlink" style="margin-left:8px">연결 해제</button>' : ''}
     </div>
@@ -274,6 +280,7 @@ function openEdit(st){
     </div>`);
 
   $('#eCancel').onclick = closeModal;
+  if($('#eHelp')) $('#eHelp').addEventListener('change', e => $('#eHelpL').classList.toggle('on', e.target.checked));
   if($('#eFind')) $('#eFind').onclick = () => {
     const q = $('#eName').value.trim() || $('#eId').value.trim();
     openFind(q, p => openEditWith(st, p));
@@ -293,6 +300,11 @@ function openEdit(st){
     $('#eSave').disabled = true;
     try{
       await setDoc(studentRef(st.id), { number, name: name || idOf(email), email }, { merge:true });
+      if(st.uid && $('#eHelp')){
+        const want = $('#eHelp').checked;
+        if(want) await setDoc(helperRef(st.uid), { sid:st.id, name: name || idOf(email), perms:['schedule'], updatedAt:nowIso() });
+        else if(helpers[st.uid]) await deleteDoc(helperRef(st.uid));
+      }
       closeModal(); showToast('저장했습니다 ✓');
       if(number !== st.number || name !== st.name)
         syncDenorm([{ id:st.id, number, name: name || idOf(email) }]);
@@ -314,6 +326,7 @@ async function doDelete(st){
   showToast('정리하는 중...', 6000);
   try{
     await releaseStudent(st.id);
+    if(st.uid) await deleteDoc(helperRef(st.uid)).catch(() => {});
     await deleteDoc(studentRef(st.id));
     showToast('삭제했습니다 ✓');
   }catch(e){ showToast(saveErr(e)); }
@@ -367,7 +380,8 @@ function tableHtml(){
       <td class="num">${s.number}</td>
       <td><b>${esc(s.name)}</b></td>
       <td class="small ${s.email ? 'muted' : 'dim'}">${s.email ? esc(idOf(s.email)) + `<span class="dim">@${STUDENT_DOMAIN}</span>` : '— 미입력'}</td>
-      <td>${s.uid ? '<span class="pill pill-ok">연결됨</span>' : '<span class="pill pill-off">대기</span>'}</td>
+      <td>${s.uid ? '<span class="pill pill-ok">연결됨</span>' : '<span class="pill pill-off">대기</span>'}
+        ${s.uid && helpers[s.uid] ? '<span class="pill pill-info" title="학급 일정 등록 권한">도우미</span>' : ''}</td>
       <td style="text-align:right;white-space:nowrap">
         <button class="btn btn-ghost btn-sm" data-edit="${s.id}">수정</button>
         <button class="btn btn-danger btn-sm" data-del="${s.id}">삭제</button>
@@ -447,7 +461,15 @@ function render(){
 boot({ teacherOnly:true, onReady: c => {
   ctx = c;
   setApp(loadingHtml());
+  document.addEventListener('modal:closed', () => { if(ctx) render(); });
   if(unsub) unsub();
+  if(unsubH) unsubH();
+  unsubH = onSnapshot(helpersCol(), snap => {
+    helpers = {};
+    snap.docs.forEach(d => { helpers[d.id] = d.data(); });
+    if(students.length && !document.querySelector('.modal-bg')) render();
+  }, e => console.warn('도우미 명단을 읽지 못했습니다', e));
+
   unsub = onSnapshot(query(studentsCol(), orderBy('number')), snap => {
     students = snap.docs.map(d => ({ id:d.id, ...d.data() }));
     if(!document.querySelector('.modal-bg')) render();
