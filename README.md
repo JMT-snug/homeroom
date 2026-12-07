@@ -57,6 +57,16 @@ Firebase 콘솔 → Firestore → 규칙 탭 → `firestore.rules` 내용 전체
 > 키는 Apps Script 서버에만 두고, 웹앱 주소를 아는 사람이 함부로 쓰지 못하도록
 > 교사만 읽을 수 있는 Firestore 문서의 토큰으로 한 번 더 막습니다.
 
+### 6. 로컬에서 미리보기 (선택)
+GitHub 에 올리기 전에 내 컴퓨터에서 확인하고 싶을 때:
+
+```powershell
+node tools/serve.mjs
+```
+
+브라우저에서 `http://localhost:8787` 을 엽니다. Firebase 는 `localhost` 를 기본으로 승인하므로
+구글 로그인까지 그대로 동작합니다. 끄려면 터미널에서 Ctrl-C.
+
 ---
 
 ## 페이지
