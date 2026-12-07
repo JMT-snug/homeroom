@@ -10,14 +10,13 @@
 <div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
 
 <script type="module">
-import { CLASS_TITLE } from './assets/config.js';
 import { boot, doSignOut } from './assets/auth.js';
 import { db, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, query, where, orderBy,
          studentsCol, studentRef, monthsCol, seatsCol, seatRef, claimRef,
          slotRef, resvCol, resvRef, logsCol, logRef, eventsCol, evRecRef, evNoteRef,
          draftRef, studentIdOf, nowIso, saveErr } from './assets/db.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal,
-         confirmBox, copyText, $, on, loadingHtml } from './assets/ui.js';
+         confirmBox, copyText, classTitle, $, on, loadingHtml } from './assets/ui.js';
 
 const MAX_NUMBER = 60;
 let ctx = null, students = [], unsub = null, bulkRows = [];
@@ -270,7 +269,7 @@ function render(){
     ${headerHtml({ title:'👥 학생 등록', teacher:true, user:ctx.user })}
     <div class="wrap">
       <div class="page-title">학생 등록</div>
-      <div class="page-sub">${esc(CLASS_TITLE)} 명단입니다. 이메일을 넣어 두면 학생이 처음 로그인할 때 자동으로 연결됩니다.</div>
+      <div class="page-sub">${esc(classTitle())} 명단입니다. 이메일을 넣어 두면 학생이 처음 로그인할 때 자동으로 연결됩니다.</div>
 
       <div class="stats" style="margin-bottom:18px">
         <div class="stat"><div class="stat-n">${students.length}</div><div class="stat-l">전체 학생</div></div>

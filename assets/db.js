@@ -17,10 +17,25 @@ export const db   = app ? getFirestore(app) : null;
 export const provider = new GoogleAuthProvider();
 
 // ── 경로 ────────────────────────────────────────────────────
-const C = (...p) => collection(db, 'classes', CLASS_ID, ...p);
-const D = (...p) => doc(db, 'classes', CLASS_ID, ...p);
+// 지금 보고 있는 학급. config.js 의 CLASS_ID 는 처음 한 번의 기본값일 뿐이고,
+// 실제 값은 Firestore 의 config/active 에서 와서 auth.js 가 넣어 줍니다.
+let ACTIVE = CLASS_ID;
+export const activeClassId  = ()   => ACTIVE;
+export const setActiveClass = id   => { if(id) ACTIVE = id; };
 
-export const classRef    = ()        => doc(db, 'classes', CLASS_ID);
+// 학년도는 3월 1일에 바뀝니다. 1~2월은 아직 지난 학년도입니다.
+export function schoolYearNow(){
+  const d = new Date();
+  return d.getMonth() + 1 >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+}
+
+const C = (...p) => collection(db, 'classes', ACTIVE, ...p);
+const D = (...p) => doc(db, 'classes', ACTIVE, ...p);
+
+export const classRef    = ()        => doc(db, 'classes', ACTIVE);
+export const classesCol  = ()        => collection(db, 'classes');
+export const classRefOf  = (id)      => doc(db, 'classes', id);
+export const activeRef   = ()        => doc(db, 'config', 'active');
 export const studentsCol = ()        => C('students');
 export const studentRef  = id        => D('students', id);
 export const monthsCol   = ()        => C('months');
