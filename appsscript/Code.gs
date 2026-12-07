@@ -435,8 +435,9 @@ function counselTick() {
 function counselTest() {
   var tz = Session.getScriptTimeZone() || 'Asia/Seoul';
   var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
-  var st = buildCounsel_(today);
-  if (!st) return { ok: false, error: 'Firestore 를 읽지 못했습니다. FIREBASE_PROJECT 와 SA_JSON 을 확인해주세요.' };
+  var st;
+  try { st = buildCounsel_(today); }
+  catch (err) { return { ok: false, error: String(err && err.message || err) }; }
   if (!st.hooks.teach)
     return { ok: false, error: '교사 전용 채팅방 주소가 없습니다. [학급 일정 > ⚙ 알림 설정] 에서 넣어주세요.' };
   if (!st.list.length)
@@ -456,7 +457,9 @@ function counselState_(today, nowMin) {
   try { st = JSON.parse(props.getProperty(COUNSEL_KEY) || 'null'); } catch (e) { st = null; }
   if (st && st.date === today && (nowMin - st.at) < 30) return st;
 
-  var fresh = buildCounsel_(today);
+  var fresh = null;
+  try { fresh = buildCounsel_(today); }
+  catch (err) { Logger.log('상담 자료를 읽지 못했습니다: ' + err); }
   if (!fresh) return (st && st.date === today) ? st : null;   // 읽기 실패 — 있던 자료로 버팁니다
   if (st && st.date === today) { fresh.morning = st.morning; fresh.sent = st.sent; }
   fresh.at = nowMin;
@@ -470,40 +473,37 @@ function saveCounsel_(st) {
 
 /** Firestore 에서 오늘 예약을 읽어 알림에 필요한 만큼만 추립니다. */
 function buildCounsel_(today) {
-  try {
-    var token = fsToken_();
-    var active = fsDoc_(token, 'config/active');
-    if (!active || !active.classId) return null;
-    var classId = active.classId;
+  var token = fsToken_();
+  var active = fsDoc_(token, 'config/active');
+  if (!active || !active.classId)
+    throw new Error('Firestore 의 config/active 를 읽지 못했습니다. ' +
+      'FIREBASE_PROJECT 가 맞는지, 서비스 계정이 이 프로젝트의 것인지 보세요.');
+  var classId = active.classId;
 
-    var props = PropertiesService.getScriptProperties();
-    var cfg = fsDoc_(token, 'classes/' + classId + '/settings/chat') || {};
-    var hooks = {
-      cls:   chatHook_(cfg.classHook   || props.getProperty('CHAT_WEBHOOK')),
-      teach: chatHook_(cfg.teacherHook || props.getProperty('CHAT_WEBHOOK_TEACHER'))
-    };
+  var props = PropertiesService.getScriptProperties();
+  var cfg = fsDoc_(token, 'classes/' + classId + '/settings/chat') || {};
+  var hooks = {
+    cls:   chatHook_(cfg.classHook   || props.getProperty('CHAT_WEBHOOK')),
+    teach: chatHook_(cfg.teacherHook || props.getProperty('CHAT_WEBHOOK_TEACHER'))
+  };
 
-    var mail = {};
-    fsList_(token, 'classes/' + classId + '/students').forEach(function (p) { mail[p.id] = p.email || ''; });
+  var mail = {};
+  fsList_(token, 'classes/' + classId + '/students').forEach(function (p) { mail[p.id] = p.email || ''; });
 
-    var list = fsList_(token, 'classes/' + classId + '/counselResv')
-      .filter(function (r) { return r.date === today && r.time; })
-      .map(function (r) {
-        return {
-          time: r.time,
-          number: r.number || '',
-          name: r.name || '',
-          who: r.who === 'parent' ? 'parent' : 'student',   // 예전 예약은 학생 상담으로 봅니다
-          email: mail[r.studentId] || ''
-        };
-      })
-      .sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; });
+  var list = fsList_(token, 'classes/' + classId + '/counselResv')
+    .filter(function (r) { return r.date === today && r.time; })
+    .map(function (r) {
+      return {
+        time: r.time,
+        number: r.number || '',
+        name: r.name || '',
+        who: r.who === 'parent' ? 'parent' : 'student',   // 예전 예약은 학생 상담으로 봅니다
+        email: mail[r.studentId] || ''
+      };
+    })
+    .sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; });
 
-    return { date: today, at: 0, morning: false, sent: [], hooks: hooks, list: list };
-  } catch (err) {
-    Logger.log('상담 자료를 읽지 못했습니다: ' + err);
-    return null;
-  }
+  return { date: today, at: 0, morning: false, sent: [], hooks: hooks, list: list };
 }
 
 /** 선생님께. 이름이 들어가므로 교사 전용 채팅방에만 보냅니다. */
