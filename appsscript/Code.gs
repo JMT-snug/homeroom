@@ -408,8 +408,11 @@ function counselTick() {
         teacherMsg_(st, '💬 *오늘(' + krDate_(today) + ') 상담 ' + st.list.length + '건*\n' +
           st.list.map(function (r) { return '• ' + r.time + '  ' + personOf_(r); }).join('\n'));
         st.list.forEach(function (r) {
-          if (r.who === 'parent' || !r.email) return;
-          dmChat_(r.email, '💬 오늘 ' + r.time + ' 에 선생님과 상담이 있습니다. 시간 맞춰 와 주세요.');
+          if (r.who === 'parent') return;
+          r.people.forEach(function (x) {
+            if (!x.email) return;
+            dmChat_(x.email, '💬 오늘 ' + r.time + ' 에 선생님과 상담이 있습니다. 시간 맞춰 와 주세요.');
+          });
         });
       }
     }
@@ -423,8 +426,9 @@ function counselTick() {
       saveCounsel_(st);
       var when = left <= 1 ? '잠시 뒤' : left + '분 뒤';
       teacherMsg_(st, '⏰ *' + when + ' ' + r.time + ' 상담* — ' + personOf_(r));
-      if (r.who !== 'parent' && r.email)
-        dmChat_(r.email, '⏰ ' + when + ' ' + r.time + ' 에 상담입니다. 이제 선생님께 가 주세요.');
+      if (r.who !== 'parent') r.people.forEach(function (x) {
+        if (x.email) dmChat_(x.email, '⏰ ' + when + ' ' + r.time + ' 에 상담입니다. 이제 선생님께 가 주세요.');
+      });
     });
   } catch (err) {
     Logger.log('counselTick 실패: ' + err);
@@ -445,7 +449,11 @@ function counselTest() {
 
   teacherMsg_(st, '💬 *[시험 삼아 보냄] 오늘(' + krDate_(today) + ') 상담 ' + st.list.length + '건*\n' +
     st.list.map(function (r) { return '• ' + r.time + '  ' + personOf_(r); }).join('\n'));
-  var dm = st.list.filter(function (r) { return r.who !== 'parent' && r.email; }).length;
+  var dm = 0;
+  st.list.forEach(function (r) {
+    if (r.who === 'parent') return;
+    r.people.forEach(function (x) { if (x.email) dm++; });
+  });
   return { ok: true, msg: '교사 채팅방으로 오늘 상담 ' + st.list.length + '건을 보냈습니다. ' +
     '실제 알림 때는 이 가운데 학생 ' + dm + '명에게 개인 쪽지도 함께 갑니다.' };
 }
@@ -493,12 +501,15 @@ function buildCounsel_(today) {
   var list = fsList_(token, 'classes/' + classId + '/counselResv')
     .filter(function (r) { return r.date === today && r.time; })
     .map(function (r) {
+      // 여러 명이 함께 오는 상담은 people 에 들어 있습니다. 한 명만 적던 예전 형식도 읽습니다.
+      var ps = (r.people && r.people.length) ? r.people
+             : [{ sid: r.studentId, number: r.number, name: r.name }];
       return {
         time: r.time,
-        number: r.number || '',
-        name: r.name || '',
         who: r.who === 'parent' ? 'parent' : 'student',   // 예전 예약은 학생 상담으로 봅니다
-        email: mail[r.studentId] || ''
+        people: ps.map(function (x) {
+          return { number: x.number || '', name: x.name || '', email: mail[x.sid] || '' };
+        })
       };
     })
     .sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : 0; });
@@ -533,8 +544,10 @@ function dmChat_(email, text) {
 }
 
 function personOf_(r) {
-  return (r.number ? r.number + '번 ' : '') + (r.name || '이름 없음') +
-         ' (' + (r.who === 'parent' ? '학부모' : '학생') + ')';
+  var names = (r.people || []).map(function (x) {
+    return (x.number ? x.number + '번 ' : '') + (x.name || '이름 없음');
+  }).join(', ');
+  return (names || '이름 없음') + ' (' + (r.who === 'parent' ? '학부모' : '학생') + ')';
 }
 function hmToMin_(t) {
   var p = String(t).split(':');

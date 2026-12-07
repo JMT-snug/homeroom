@@ -162,7 +162,10 @@ service cloud.firestore {
 
       // ===== 상담 신청: 예약자 (다른 학생에게 이름이 보이지 않게 하는 핵심) =====
       match /counselResv/{slotId} {
-        allow read:   if isTeacher() || (isAuth() && resource.data.uid == request.auth.uid);
+        // 단체 상담은 uids 에 참여자 모두의 uid 가 들어 있습니다. 거기 낀 학생도 자기 예약을 봅니다.
+        allow read:   if isTeacher()
+                      || (isAuth() && (resource.data.uid == request.auth.uid
+                          || resource.data.get('uids', []).hasAny([request.auth.uid])));
         allow create: if isTeacher() || (isAuth() && request.resource.data.uid == request.auth.uid);
         allow update: if isTeacher();
         allow delete: if isTeacher() || (isAuth() && resource.data.uid == request.auth.uid);

@@ -38,6 +38,9 @@
 .cslot.mine{background:rgba(52,211,153,.2);border-color:#34D399;cursor:pointer;}
 .cslot.tap{cursor:pointer;} .cslot.tap:hover{border-color:var(--glow);}
 .pick-row{display:grid;gap:9px;margin:4px 0 2px;}
+.pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:5px;
+  max-height:230px;overflow:auto;padding:2px;}
+.pick-grid .check{font-size:12.5px;padding:5px 8px;}
 .pick{display:block;width:100%;text-align:left;border:1px solid var(--border2);background:var(--surface2);
   border-radius:10px;padding:11px 13px;cursor:pointer;font-family:'Noto Sans KR',sans-serif;color:var(--text);}
 .pick:hover{border-color:var(--glow);background:rgba(129,140,248,.1);}
@@ -96,6 +99,20 @@ const slotsOf = d => slots.filter(s => s.date === d).sort((a,b) => a.time.locale
 const whoOf = r => (r && r.who === 'parent') ? 'parent' : 'student';
 const whoLabel = w => w === 'parent' ? '학부모' : '학생';
 
+/** 예약 한 건의 참여자 목록. 한 명만 적던 예전 형식도 읽어 줍니다. */
+const peopleOf = r => !r ? []
+  : (r.people && r.people.length) ? r.people
+  : [{ sid:r.studentId, number:r.number, name:r.name, uid:r.uid || null }];
+/** 칸에 짧게 적을 이름. 여럿이면 "3번 박서준 외 2명". */
+function peopleLabel(r){
+  const ps = peopleOf(r);
+  if(!ps.length) return '예약됨';
+  const head = ps[0].number + '번 ' + (ps[0].name || '');
+  return ps.length > 1 ? head + ' 외 ' + (ps.length - 1) + '명' : head;
+}
+/** 내가 낀 예약인가. 선생님이 넣어준 단체 상담도 포함합니다. */
+const minePeople = r => peopleOf(r).some(x => x.uid && x.uid === ctx?.user?.uid);
+
 /** 누가 오는지 고릅니다. 고르지 않고 닫으면 null. */
 function askWho(s){
   return new Promise(resolve => {
@@ -116,7 +133,7 @@ function askWho(s){
 
 async function reserve(s){
   if(!s) return;
-  const mine = Object.values(resv).filter(r => r.uid === ctx.user.uid && r.date >= todayStr());
+  const mine = Object.values(resv).filter(r => minePeople(r) && r.date >= todayStr());
   if(mine.length >= 3){ showToast('신청은 한 번에 3건까지입니다.'); return; }
   const who = await askWho(s);
   if(!who) return;
@@ -127,7 +144,9 @@ async function reserve(s){
       if(!snap.exists()) throw new Error('선생님이 지운 시간입니다.');
       if(snap.data().taken) throw new Error('방금 다른 친구가 먼저 신청했습니다.');
       tx.update(ref, { taken:true });
+      const me = { sid:ctx.student.id, number:ctx.student.number, name:ctx.student.name || '', uid:ctx.user.uid };
       tx.set(resvRef(s.id), { date:s.date, time:s.time, uid:ctx.user.uid, who,
+        people:[me], uids:[ctx.user.uid],
         studentId:ctx.student.id, number:ctx.student.number, name:ctx.student.name, createdAt:nowIso() });
     });
     showToast(who === 'parent' ? '학부모 상담으로 신청했습니다 ✓' : '신청했습니다 ✓');
@@ -278,7 +297,7 @@ async function clearDay(date){
 async function deleteSlot(s){
   if(!s) return;
   if(s.taken && !await confirmBox({ title:'예약된 칸입니다',
-    message:`<b>${esc(resv[s.id]?.name || '')}</b> 학생의 예약이 함께 사라집니다.`, okLabel:'그래도 삭제', danger:true })) return;
+    message:`<b>${esc(peopleLabel(resv[s.id]))}</b> 의 예약이 함께 사라집니다.`, okLabel:'그래도 삭제', danger:true })) return;
   try{ await deleteDoc(resvRef(s.id)).catch(() => {}); await deleteDoc(slotRef(s.id)); showToast('삭제했습니다 ✓'); }
   catch(e){ showToast(saveErr(e)); }
 }
@@ -291,19 +310,20 @@ function openSlotEdit(s){
   if(!s) return;
   const r = resv[s.id] || null;
   const who0 = whoOf(r);
-  const opt = st => `<option value="${st.id}"${r && r.studentId === st.id ? ' selected' : ''}>`
-    + esc(st.number + '번 ' + (st.name || '(이름 없음)')) + '</option>';
+  const sel = new Set(peopleOf(r).map(x => x.sid));
 
   openModal(`
     <div class="modal-title">${fmtDateFull(s.date)} ${s.time}</div>
     <div class="modal-sub">선생님이 직접 예약을 넣거나 뺄 수 있습니다.
-      <b>학생 상담</b>으로 넣으면 그 학생에게도 알림이 갑니다. 학부모 상담은 알림이 가지 않습니다.</div>
+      <b>학생 상담</b>으로 넣으면 고른 학생 모두에게 알림이 갑니다. 학부모 상담은 알림이 가지 않습니다.</div>
 
-    <label class="field">누구와</label>
-    <select id="vStu">
-      <option value="">— 비어 있음 (예약 없음) —</option>
-      ${students.map(opt).join('')}
-    </select>
+    <label class="field">누구와 <span style="font-weight:400;text-transform:none;letter-spacing:0">—
+      여러 명을 고르면 단체 상담입니다. 아무도 고르지 않으면 예약이 비워집니다.</span></label>
+    <div class="pick-grid">
+      ${students.map(st => `<label class="check${sel.has(st.id) ? ' on' : ''}" data-stulbl="${st.id}">
+        <input type="checkbox" data-stu="${st.id}" ${sel.has(st.id) ? 'checked' : ''}>
+        ${esc(st.number + '번 ' + (st.name || '(이름 없음)'))}</label>`).join('')}
+    </div>
 
     <label class="field" style="margin-top:12px">상담 대상</label>
     <div class="row" style="gap:5px">
@@ -321,14 +341,16 @@ function openSlotEdit(s){
 
   $$('[data-wholbl]').forEach(l => l.addEventListener('change', () =>
     $$('[data-wholbl]').forEach(x => x.classList.toggle('on', x.querySelector('input').checked))));
+  $$('[data-stulbl]').forEach(l => l.addEventListener('change', e =>
+    l.classList.toggle('on', e.target.checked)));
   $('#vNo').onclick = closeModal;
   $('#vDel').onclick = () => { closeModal(); deleteSlot(s); };
 
   $('#vOk').onclick = async () => {
-    const sid = $('#vStu').value;
+    const ids = $$('[data-stu]').filter(c => c.checked).map(c => c.dataset.stu);
     const who = ($('input[name="vWho"]:checked') || {}).value || 'student';
     try{
-      if(!sid){
+      if(!ids.length){
         if(r){
           await deleteDoc(resvRef(s.id));
           await setDoc(slotRef(s.id), { date:s.date, time:s.time, taken:false }, { merge:true });
@@ -337,16 +359,21 @@ function openSlotEdit(s){
         closeModal();
         return;
       }
-      const st = students.find(x => x.id === sid);
-      if(!st){ showToast('그 학생을 찾지 못했습니다.'); return; }
+      const people = ids
+        .map(id => students.find(x => x.id === id))
+        .filter(Boolean)
+        .sort((a, b) => a.number - b.number)
+        .map(st => ({ sid:st.id, number:st.number, name:st.name || '', uid:st.uid || null }));
+      const head = people[0];
       await setDoc(resvRef(s.id), {
         date:s.date, time:s.time, who,
-        uid: st.uid || null,                 // 아직 로그인한 적 없으면 비어 있습니다
-        studentId: st.id, number: st.number, name: st.name || '',
+        people, uids: people.map(x => x.uid).filter(Boolean),
+        uid: null,                           // 선생님이 넣은 예약은 학생이 지우지 못합니다
+        studentId: head.sid, number: head.number, name: head.name,   // 예전 형식과 맞추기
         byTeacher: true, createdAt: r?.createdAt || nowIso()
       });
       await setDoc(slotRef(s.id), { date:s.date, time:s.time, taken:true }, { merge:true });
-      showToast(`${st.number}번 ${st.name || ''} ${who === 'parent' ? '학부모 ' : ''}상담으로 넣었습니다 ✓`);
+      showToast(`${people.length}명 ${who === 'parent' ? '학부모 ' : ''}상담으로 넣었습니다 ✓`);
       closeModal();
     }catch(e){ showToast(saveErr(e)); }
   };
@@ -390,9 +417,11 @@ function cellHtml(d){
   const chips = list.map(s => {
     const r = resv[s.id];
     if(t) return `<button class="cslot tap ${s.taken ? 'busy' : 'free'}" data-slot="${s.id}" title="누르면 예약을 넣거나 뺍니다">${s.time}
-      <em>${s.taken ? esc(r ? r.number + '번 ' + r.name + (whoOf(r) === 'parent' ? ' · 학부모' : '') : '예약됨') : '비어 있음'}</em></button>`;
-    if(r && r.uid === ctx.user.uid)
-      return `<button class="cslot mine" data-cancel="${s.id}">${s.time}<em>내 예약 · 취소</em></button>`;
+      <em>${s.taken ? esc(r ? peopleLabel(r) + (whoOf(r) === 'parent' ? ' · 학부모' : '') : '예약됨') : '비어 있음'}</em></button>`;
+    if(minePeople(r))
+      return r.uid === ctx.user.uid
+        ? `<button class="cslot mine" data-cancel="${s.id}">${s.time}<em>내 예약 · 취소</em></button>`
+        : `<span class="cslot mine">${s.time}<em>내 상담 (선생님이 넣음)</em></span>`;
     if(s.taken) return `<span class="cslot busy">${s.time}<em>예약됨</em></span>`;
     if(past) return `<span class="cslot free">${s.time}<em>지난 날</em></span>`;
     return `<button class="cslot free click" data-resv="${s.id}">${s.time}<em>신청하기</em></button>`;
@@ -436,7 +465,7 @@ function calHtml(){
 
 function applyHtml(){
   const t = ctx.teacher, today = todayStr();
-  const mine = Object.values(resv).filter(r => r.uid === ctx?.user?.uid && r.date >= today)
+  const mine = Object.values(resv).filter(r => minePeople(r) && r.date >= today)
     .sort((a,b) => (a.date + a.time).localeCompare(b.date + b.time));
   const openCnt = slots.filter(s => s.date >= today && !s.taken).length;
   const bookCnt = slots.filter(s => s.date >= today && s.taken).length;
@@ -446,8 +475,11 @@ function applyHtml(){
       <div class="section-title" style="margin-top:0">내 예약</div>
       ${mine.length ? mine.map(r => `<div class="row-between" style="padding:6px 0">
           <div><b>${fmtDateFull(r.date)} ${r.time}</b>
-            <span class="pill ${whoOf(r) === 'parent' ? 'pill-warn' : 'pill-ok'}">${whoLabel(whoOf(r))}</span></div>
-          <button class="btn btn-ghost btn-sm" data-cancel="${slotId(r.date, r.time)}">취소</button>
+            <span class="pill ${whoOf(r) === 'parent' ? 'pill-warn' : 'pill-ok'}">${whoLabel(whoOf(r))}</span>
+            ${peopleOf(r).length > 1 ? `<span class="pill pill-info">${peopleOf(r).length}명</span>` : ''}</div>
+          ${r.uid === ctx?.user?.uid
+            ? `<button class="btn btn-ghost btn-sm" data-cancel="${slotId(r.date, r.time)}">취소</button>`
+            : '<span class="small muted">선생님이 넣은 상담입니다</span>'}
         </div>`).join('')
         : '<div class="small muted">아직 신청한 상담이 없습니다. 달력에서 원하는 시간을 누르세요.</div>'}
     </div>` : ''}
@@ -718,10 +750,12 @@ boot({ onReady: async c => {
     slots = snap.docs.map(d => ({ id:d.id, ...d.data() }));
     resv = {};
     try{
-      const rs = ctx.teacher
-        ? await getDocs(resvCol())
-        : await getDocs(query(resvCol(), where('uid','==',ctx.user.uid)));
-      rs.docs.forEach(d => { resv[d.id] = { id:d.id, ...d.data() }; });
+      // 학생은 자기 예약만 읽을 수 있습니다. 선생님이 넣어 준 단체 상담은 uids 로 찾습니다.
+      const sets = ctx.teacher
+        ? [await getDocs(resvCol())]
+        : [await getDocs(query(resvCol(), where('uid','==',ctx.user.uid))),
+           await getDocs(query(resvCol(), where('uids','array-contains',ctx.user.uid)))];
+      sets.forEach(rs => rs.docs.forEach(d => { resv[d.id] = { id:d.id, ...d.data() }; }));
     }catch(e){ console.warn(e); }
     repaint();
   }, e => showToast(saveErr(e)));

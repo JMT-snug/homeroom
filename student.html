@@ -177,23 +177,35 @@ function parseBulk(text){
     const email = mailOf(account);
     if(number === null) number = ++auto; else auto = Math.max(auto, number);
 
-    let status = '신규', bad = false;
-    if(!name && !email){ status = '내용 없음'; bad = true; }
-    else if(email && !validEmail(email)){ status = '아이디 오류'; bad = true; }
-    else if(students.some(s => s.number === number) || out.some(r => r.number === number)){ status = '번호 중복'; bad = true; }
-    else if(email && (students.some(s => (s.email||'').toLowerCase() === email) || out.some(r => r.email === email))){ status = '아이디 중복'; bad = true; }
-    out.push({ number, name, email, status, bad });
+    out.push({ number, name, email, status:'신규', bad:false });
   }
-  return out.sort((a,b) => a.number - b.number);
+  return restat(out.sort((a,b) => a.number - b.number));
+}
+
+/** 줄마다 상태를 다시 매깁니다. 주소록에서 아이디를 채운 뒤에도 불러야 합니다. */
+function restat(rows){
+  rows.forEach((r, i) => {
+    const before = rows.slice(0, i);
+    let status = '신규', bad = false;
+    if(!r.name && !r.email){ status = '내용 없음'; bad = true; }
+    else if(r.email && !validEmail(r.email)){ status = '아이디 오류'; bad = true; }
+    else if(students.some(s => s.number === r.number) || before.some(o => o.number === r.number)){ status = '번호 중복'; bad = true; }
+    else if(r.email && (students.some(s => (s.email||'').toLowerCase() === r.email)
+                        || before.some(o => o.email === r.email))){ status = '아이디 중복'; bad = true; }
+    r.status = status; r.bad = bad;
+  });
+  return rows;
 }
 
 function bulkPreviewHtml(){
   if(!bulkRows.length) return '<div class="empty small">왼쪽에 명단을 붙여넣으면 여기에 미리보기가 나옵니다.</div>';
   const ok = bulkRows.filter(r => !r.bad).length;
   const noName = bulkRows.filter(r => !r.bad && !r.name && r.email).length;
+  const noId   = bulkRows.filter(r => !r.bad && r.name && !r.email).length;
   return `<div class="small muted" style="margin-bottom:8px">추가될 학생 <b style="color:var(--ok)">${ok}명</b>
       ${bulkRows.length - ok ? `· 건너뜀 <b style="color:var(--bad)">${bulkRows.length - ok}명</b>` : ''}
-      ${noName ? `<br>이름 없는 ${noName}명은 아이디를 이름 자리에 넣어 두었다가, 주소록에서 찾거나 학생이 로그인하면 바뀝니다.` : ''}</div>
+      ${noName ? `<br>이름 없는 ${noName}명은 아이디를 이름 자리에 넣어 두었다가, 주소록에서 찾거나 학생이 로그인하면 바뀝니다.` : ''}
+      ${noId ? `<br>아이디 없는 ${noId}명은 <b>🔍 아이디 채우기</b> 로 주소록에서 찾을 수 있습니다.` : ''}</div>
     <div style="max-height:300px;overflow:auto"><table class="tbl">
       <tr><th>번호</th><th>이름</th><th>아이디</th><th>상태</th></tr>
       ${bulkRows.map(r => `<tr>
@@ -216,7 +228,10 @@ function openBulk(){
       <div id="bulkPrev">${bulkPreviewHtml()}</div>
     </div>
     <div class="modal-acts">
-      ${AI_READY ? '<button class="btn btn-ghost" id="bFill" style="margin-right:auto">🔍 주소록에서 이름 채우기</button>' : ''}
+      ${AI_READY ? `<div class="row" style="margin-right:auto;gap:6px">
+        <button class="btn btn-ghost" id="bFill">🔍 이름 채우기</button>
+        <button class="btn btn-ghost" id="bFillId">🔍 아이디 채우기</button>
+      </div>` : ''}
       <button class="btn btn-ghost" id="bCancel">취소</button>
       <button class="btn btn-primary" id="bSave">추가하기</button>
     </div>`, { large:true });
@@ -239,9 +254,37 @@ function openBulk(){
         if(hit?.name){ r.name = hit.name; done++; }
       }catch(e){ showToast(e.message || String(e)); break; }
     }
-    btn.disabled = false; btn.textContent = '🔍 주소록에서 이름 채우기';
+    btn.disabled = false; btn.textContent = '🔍 이름 채우기';
     paint();
     showToast(done ? `${done}명 이름을 채웠습니다 ✓` : '주소록에서 찾지 못했습니다.');
+  };
+
+  // 이름만 적어 놓은 줄에 아이디를 채웁니다. 같은 이름이 둘 이상이면 건너뜁니다.
+  if($('#bFillId')) $('#bFillId').onclick = async () => {
+    const todo = bulkRows.filter(r => !r.bad && r.name && !r.email);
+    if(!todo.length){ showToast('아이디가 비어 있는 줄이 없습니다.'); return; }
+    const btn = $('#bFillId');
+    btn.disabled = true;
+    const flat = s => String(s || '').replace(/\s+/g, '');
+    let done = 0, many = 0, none = 0;
+    for(const r of todo){
+      btn.textContent = `찾는 중... ${done}/${todo.length}`;
+      try{
+        const list = await searchDirectory(r.name);
+        const exact = list.filter(p => flat(p.name) === flat(r.name));
+        const pool = exact.length ? exact : list;
+        if(pool.length > 1){ many++; continue; }
+        if(!pool.length){ none++; continue; }
+        r.email = pool[0].email.toLowerCase();
+        done++;
+      }catch(e){ showToast(e.message || String(e)); break; }
+    }
+    btn.disabled = false; btn.textContent = '🔍 아이디 채우기';
+    restat(bulkRows);
+    paint();
+    const tail = [many ? `같은 이름 ${many}명은 건너뜀` : '', none ? `못 찾음 ${none}명` : ''].filter(Boolean).join(' · ');
+    showToast(done ? `${done}명 아이디를 채웠습니다 ✓${tail ? ' (' + tail + ')' : ''}`
+                   : `주소록에서 찾지 못했습니다.${tail ? ' ' + tail : ''}`, 4200);
   };
 
   $('#bSave').onclick = async () => {
