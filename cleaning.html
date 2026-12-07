@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>청소 배치 · 학급 관리 시스템</title>
-<meta name="version" content="v261208.0828">
+<meta name="version" content="v261208.0851">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .zone{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:11px;}
@@ -28,9 +28,10 @@
 
 <script type="module">
 import { boot, doSignOut } from './assets/auth.js';
-import { getDoc, setDoc, onSnapshot, monthRef, loadStudents, saveErr } from './assets/db.js';
+import { getDocs, setDoc, onSnapshot, monthRef, monthsCol, loadStudents, saveErr } from './assets/db.js';
+import { arrange, histWeight, pairKey, MAX_MONTHS } from './assets/rotate.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
-         printSheet, loadingHtml, ymLabel, addYM, ymFromQuery, classTitle, $, $$, on } from './assets/ui.js';
+         printSheet, loadingHtml, ymLabel, ymFromQuery, classTitle, $, $$, on } from './assets/ui.js';
 
 const DEFAULT_ZONES = [
   { id:'z1', name:'칠판 · 교탁',   need:1, tasks:'칠판 지우기, 분필 정리, 교탁 닦기' },
@@ -41,7 +42,11 @@ const DEFAULT_ZONES = [
 ];
 
 const ym = ymFromQuery();
-let ctx = null, students = [], cleaning = null, assign = {}, week = '1', prevOffset = 0, unsub = null;
+let ctx = null, students = [], cleaning = null, assign = {}, week = '1', unsub = null;
+// 지난 달들의 기록 — 같은 구역, 같은 조를 피하려고 봅니다.
+let zoneHist = {};   // zoneHist[학생id][구역id] = 무게 합
+let pairHist = {};   // pairHist['a|b'] = 무게 합
+let lastAssign = null;   // 바로 지난 달 배정 (얼마나 겹쳤는지 알려주려고)
 
 const zones  = () => cleaning?.zones || [];
 const cycle  = () => cleaning?.cycle || 'month';
@@ -54,34 +59,101 @@ async function save(patch){
   catch(e){ showToast(saveErr(e)); }
 }
 
+// ── 지난 기록 ───────────────────────────────────────────────
+const addPair = (a, b, w) => { const k = pairKey(a, b); pairHist[k] = (pairHist[k] || 0) + w; };
+
+// 한 달치 배정을 기록에 더합니다. 주 단위면 주마다 한 번씩 들어갑니다.
+function feedHistory(cleaningAssign, w){
+  Object.values(cleaningAssign || {}).forEach(map => {
+    Object.entries(map || {}).forEach(([zid, ids]) => {
+      const list = ids || [];
+      list.forEach(a => { (zoneHist[a] ||= {})[zid] = (zoneHist[a][zid] || 0) + w; });
+      for(let i = 0; i < list.length; i++)
+        for(let j = i + 1; j < list.length; j++) addPair(list[i], list[j], w);
+    });
+  });
+}
+
+async function loadHistory(){
+  zoneHist = {}; pairHist = {}; lastAssign = null;
+  const snap = await getDocs(monthsCol());
+  const past = snap.docs
+    .map(d => ({ id:d.id, ...d.data() }))
+    .filter(x => x.id < ym && x.cleaningAssign && Object.keys(x.cleaningAssign).length)
+    .sort((a, b) => b.id.localeCompare(a.id))
+    .slice(0, MAX_MONTHS);
+  past.forEach((m, k) => { if(k === 0) lastAssign = m.cleaningAssign; feedHistory(m.cleaningAssign, histWeight(k)); });
+  return past.length;
+}
+
+// 바로 지난 달과 얼마나 겹치는지 — 선생님께 보여 줄 숫자입니다.
+function overlapWith(prev, map){
+  if(!prev) return null;
+  const prevZone = {}, prevMate = new Set();
+  Object.values(prev).forEach(pm => Object.entries(pm || {}).forEach(([zid, ids]) => {
+    (ids || []).forEach(a => { (prevZone[a] ||= new Set()).add(zid); });
+    for(let i = 0; i < (ids||[]).length; i++)
+      for(let j = i + 1; j < ids.length; j++) prevMate.add(pairKey(ids[i], ids[j]));
+  }));
+  let sameZone = 0, sameMate = 0;
+  Object.entries(map || {}).forEach(([zid, ids]) => {
+    (ids || []).forEach(a => { if(prevZone[a]?.has(zid)) sameZone++; });
+    for(let i = 0; i < (ids||[]).length; i++)
+      for(let j = i + 1; j < ids.length; j++) if(prevMate.has(pairKey(ids[i], ids[j]))) sameMate++;
+  });
+  return { sameZone, sameMate };
+}
+
 // ── 배정 ────────────────────────────────────────────────────
 async function autoAssign(mode){
   if(!zones().length){ showToast('먼저 청소 구역을 만들어주세요.'); return; }
   if(!students.length){ showToast('등록된 학생이 없습니다.'); return; }
   const slots = slotList(), ws = weeks(), n = students.length;
   const msg = mode === 'rotate'
-    ? '지난 달 다음 순서부터 번호순으로 돌려 배정합니다. 지난 달과 같은 구역이 되지 않도록 이어서 돌립니다.'
+    ? '지난 몇 달 기록을 보고 <b>맡았던 구역</b>과 <b>같은 조였던 친구</b>를 둘 다 피하도록 나눕니다.'
     : '학생을 섞어 무작위로 배정합니다.';
   const warn = slots.length > n
     ? `<br><br><b style="color:var(--warn)">자리가 ${slots.length}칸인데 학생은 ${n}명입니다.</b> 일부 학생이 두 곳을 맡게 됩니다.` : '';
   if(!await confirmBox({ title: mode === 'rotate' ? '자동 순환 배정' : '무작위 배정',
       message: msg + '<br><br>지금 배정된 내용은 <b>모두 지워집니다.</b>' + warn, okLabel:'배정하기' })) return;
 
-  const base = mode === 'rotate' ? (prevOffset % n) : Math.floor(Math.random() * n);
   const next = {};
-  ws.forEach((w, wi) => {
-    const map = {};
-    zones().forEach(z => { map[z.id] = []; });
-    const off = base + wi * slots.length;
-    slots.forEach((zid, i) => {
-      const st = students[(i + off) % n];
-      if(st) map[zid].push(st.id);
+  let months = 0;
+
+  if(mode === 'rotate'){
+    showToast('지난 기록을 보는 중...', 1500);
+    months = await loadHistory();
+    ws.forEach(w => {
+      const { pick } = arrange({
+        slots, people: students, reuse: true,
+        groupOf : zid => zid,
+        slotCost: (st, zid) => 5 * (zoneHist[st.id]?.[zid] || 0),
+        pairCost: (a, b)    => 3 * (pairHist[pairKey(a.id, b.id)] || 0),
+      });
+      const map = {};
+      zones().forEach(z => { map[z.id] = []; });
+      slots.forEach((zid, i) => { const st = pick[i]; if(st) map[zid].push(st.id); });
+      next[w] = map;
+      // 주 단위면 이번 주 배정도 기록에 더해, 다음 주가 또 같아지지 않게 합니다.
+      if(ws.length > 1) feedHistory({ [w]: map }, 10);
     });
-    next[w] = map;
-  });
-  await save({ cleaningAssign: next,
-    cleaning: { ...cleaning, rotateOffset: (base + slots.length * ws.length) % n } });
-  showToast('배정했습니다 ✓');
+  }else{
+    ws.forEach((w, wi) => {
+      const map = {};
+      zones().forEach(z => { map[z.id] = []; });
+      const off = Math.floor(Math.random() * n) + wi * slots.length;
+      slots.forEach((zid, i) => { const st = students[(i + off) % n]; if(st) map[zid].push(st.id); });
+      next[w] = map;
+    });
+  }
+
+  await save({ cleaningAssign: next });
+
+  if(mode !== 'rotate'){ showToast('배정했습니다 ✓'); return; }
+  const ov = overlapWith(lastAssign, next[ws[0]]);
+  const tail = !months ? '지난 기록이 없어 새로 나눴습니다.'
+    : ov ? `지난 달과 겹침 — 같은 구역 ${ov.sameZone}명 · 같은 조 ${ov.sameMate}쌍` : '';
+  showToast(`배정했습니다 ✓${tail ? ' (' + tail + ')' : ''}`, 5000);
 }
 
 async function clearAssign(){
@@ -289,10 +361,6 @@ boot({ onReady: async c => {
   setApp(loadingHtml());
   document.addEventListener('modal:closed', () => { if(ctx) render(); });
   students = await loadStudents();
-  try{
-    const p = await getDoc(monthRef(addYM(ym, -1)));
-    prevOffset = p.exists() ? (p.data().cleaning?.rotateOffset || 0) : 0;
-  }catch{ prevOffset = 0; }
 
   unsub = onSnapshot(monthRef(ym), snap => {
     const d = snap.exists() ? snap.data() : {};
