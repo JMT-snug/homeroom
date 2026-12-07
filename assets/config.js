@@ -16,12 +16,12 @@ export const TEACHER_EMAILS = [
 
 // Firebase 콘솔 > 프로젝트 설정 > 내 앱 > 웹 앱 의 firebaseConfig 를 그대로 붙여넣으세요.
 export const FIREBASE_CONFIG = {
-  apiKey:            'PASTE_API_KEY',
-  authDomain:        'PASTE_PROJECT.firebaseapp.com',
-  projectId:         'PASTE_PROJECT_ID',
-  storageBucket:     'PASTE_PROJECT.firebasestorage.app',
-  messagingSenderId: 'PASTE_SENDER_ID',
-  appId:             'PASTE_APP_ID',
+  apiKey:            'AIzaSyD0awKzQAyg1UoSFoYJY22sM2w9nTlBkWk',
+  authDomain:        'homeroom-aeabb.firebaseapp.com',
+  projectId:         'homeroom-aeabb',
+  storageBucket:     'homeroom-aeabb.firebasestorage.app',
+  messagingSenderId: '574203349014',
+  appId:             '1:574203349014:web:a49a15111cbaec9b1bcd37',
 };
 
 // 생기부 초안 생성용 Apps Script 웹앱 주소.
