@@ -6,3 +6,7 @@ Thumbs.db
 .demo/
 t-*.html
 .clasprc.json
+
+# firebase CLI 작업 파일
+.firebase/
+firebase-debug.log

@@ -32,7 +32,26 @@
    Firebase → Authentication → 설정 → **승인된 도메인**에 `jmt-snug.github.io` 로 추가
 
 ### 3. 보안 규칙
-Firebase 콘솔 → Firestore → 규칙 탭 → `firestore.rules` 내용 전체 붙여넣기 → **게시**
+`firestore.rules` 를 고쳤으면 **반드시 게시해야** 반영됩니다. 둘 중 아무 쪽이나.
+
+```powershell
+firebase deploy --only firestore:rules
+```
+
+또는 Firebase 콘솔 → Firestore → 규칙 탭 → `firestore.rules` 내용 전체 붙여넣기 → **게시**
+
+처음 쓰는 컴퓨터에서는 한 번만:
+
+```powershell
+npm i -g firebase-tools
+```
+
+```powershell
+firebase login
+```
+
+- PowerShell 이 `firebase.ps1 을 로드할 수 없습니다` 라고 하면 `firebase.cmd` 로 부르면 됩니다.
+- 어느 프로젝트에 올릴지는 `.firebaserc`, 어느 파일을 올릴지는 `firebase.json` 에 적혀 있습니다.
 
 ### 4. 학생 명단
 배포된 주소로 교사 계정 로그인 → **학생 등록** → 한 명씩 추가하거나 `명단 붙여넣기`
@@ -222,7 +241,7 @@ node tools/serve.mjs
 **명단을 붙여넣을 때** — `📋 명단 붙여넣기` 에 엑셀에서 복사한 것을 그대로 넣습니다.
 번호 · 아이디 · 이름 순서가 섞여도 알아서 읽습니다. 한쪽만 있어도 괜찮습니다 —
 `🔍 이름 채우기` 는 아이디로 이름을, `🔍 아이디 채우기` 는 이름으로 아이디를 주소록에서 찾아 채웁니다.
-같은 이름이 둘 이상이면 건너뛰고 몇 명을 건너뛰었는지 알려줍니다.
+같은 이름이 둘 이상이면 미리보기에 **고르는 칸**이 나오니 맞는 아이디를 고르면 됩니다.
 
 **상담을 기록할 때** — `상담 기록` 탭 → `＋ 상담 기록하기`. 명단이 그대로 나오고 학생마다
 **학생 / 학부모** 칸에 체크합니다. 한 학생의 둘 다 체크하면 동석 상담, 여러 학생을 체크하면 단체 상담입니다.
