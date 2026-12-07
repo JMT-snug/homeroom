@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>청소 배치 · 학급 관리 시스템</title>
+<link rel="stylesheet" href="assets/app.css">
+<style>
+.zone{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:11px;}
+.zone-head{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap;margin-bottom:11px;}
+.zone-name{font-family:'Gmarket Sans',sans-serif;font-size:16px;font-weight:700;}
+.slots{display:flex;gap:8px;flex-wrap:wrap;}
+.slot{min-width:104px;border:1px dashed var(--border2);border-radius:10px;padding:9px 12px;font-size:13px;
+  background:var(--surface2);color:var(--text);text-align:left;transition:all .15s;}
+.slot.empty{color:var(--dim);border-style:dashed;}
+.slot.filled{border-style:solid;background:rgba(74,222,128,.13);border-color:rgba(74,222,128,.45);}
+.slot.me{background:rgba(129,140,248,.2);border-color:var(--glow);}
+.slot .no{font-size:10.5px;color:var(--dim);display:block;}
+.slot.click{cursor:pointer;}
+.slot.click:hover{border-color:var(--glow);}
+.wtabs{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap;}
+.mine-box{border:1px solid #4ADE80;background:rgba(74,222,128,.1);border-radius:var(--radius);padding:20px;text-align:center;margin-bottom:18px;}
+</style>
+</head>
+<body>
+<div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
+
+<script type="module">
+import { CLASS_TITLE } from './assets/config.js';
+import { boot, doSignOut } from './assets/auth.js';
+import { getDoc, setDoc, onSnapshot, monthRef, loadStudents, saveErr } from './assets/db.js';
+import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
+         printSheet, loadingHtml, ymLabel, addYM, ymFromQuery, $, $$, on } from './assets/ui.js';
+
+const DEFAULT_ZONES = [
+  { id:'z1', name:'칠판 · 교탁',   need:1, tasks:'칠판 지우기, 분필 정리, 교탁 닦기' },
+  { id:'z2', name:'교실 바닥',     need:4, tasks:'빗자루로 쓸고 대걸레로 닦기' },
+  { id:'z3', name:'복도 · 신발장', need:2, tasks:'복도 쓸기, 신발장 정리' },
+  { id:'z4', name:'분리수거',      need:2, tasks:'쓰레기통 비우기, 분리수거장에 버리기' },
+  { id:'z5', name:'사물함 · 창가', need:2, tasks:'사물함 위 정리, 창틀 닦기' },
+];
+
+const ym = ymFromQuery();
+let ctx = null, students = [], cleaning = null, assign = {}, week = '1', prevOffset = 0, unsub = null;
+
+const zones  = () => cleaning?.zones || [];
+const cycle  = () => cleaning?.cycle || 'month';
+const weeks  = () => cycle() === 'week' ? ['1','2','3','4'] : ['1'];
+const stOf   = id => students.find(s => s.id === id);
+const slotList = () => { const out = []; zones().forEach(z => { for(let i = 0; i < (z.need||1); i++) out.push(z.id); }); return out; };
+
+async function save(patch){
+  try{ await setDoc(monthRef(ym), patch, { merge:true }); }
+  catch(e){ showToast(saveErr(e)); }
+}
+
+// ── 배정 ────────────────────────────────────────────────────
+async function autoAssign(mode){
+  if(!zones().length){ showToast('먼저 청소 구역을 만들어주세요.'); return; }
+  if(!students.length){ showToast('등록된 학생이 없습니다.'); return; }
+  const slots = slotList(), ws = weeks(), n = students.length;
+  const msg = mode === 'rotate'
+    ? '지난 달 다음 순서부터 번호순으로 돌려 배정합니다. 지난 달과 같은 구역이 되지 않도록 이어서 돌립니다.'
+    : '학생을 섞어 무작위로 배정합니다.';
+  const warn = slots.length > n
+    ? `<br><br><b style="color:var(--warn)">자리가 ${slots.length}칸인데 학생은 ${n}명입니다.</b> 일부 학생이 두 곳을 맡게 됩니다.` : '';
+  if(!await confirmBox({ title: mode === 'rotate' ? '자동 순환 배정' : '무작위 배정',
+      message: msg + '<br><br>지금 배정된 내용은 <b>모두 지워집니다.</b>' + warn, okLabel:'배정하기' })) return;
+
+  const base = mode === 'rotate' ? (prevOffset % n) : Math.floor(Math.random() * n);
+  const next = {};
+  ws.forEach((w, wi) => {
+    const map = {};
+    zones().forEach(z => { map[z.id] = []; });
+    const off = base + wi * slots.length;
+    slots.forEach((zid, i) => {
+      const st = students[(i + off) % n];
+      if(st) map[zid].push(st.id);
+    });
+    next[w] = map;
+  });
+  await save({ cleaningAssign: next,
+    cleaning: { ...cleaning, rotateOffset: (base + slots.length * ws.length) % n } });
+  showToast('배정했습니다 ✓');
+}
+
+async function clearAssign(){
+  if(!await confirmBox({ title:'배정을 모두 지울까요?', message:'구역 목록은 그대로 두고 담당 학생만 비웁니다.', danger:true, okLabel:'비우기' })) return;
+  await save({ cleaningAssign: {} });
+  showToast('비웠습니다 ✓');
+}
+
+function pickStudent(zoneId, idx){
+  const used = new Set();
+  Object.values(assign[week] || {}).forEach(arr => (arr || []).forEach(x => used.add(x)));
+  const cur = (assign[week]?.[zoneId] || [])[idx] || '';
+  openModal(`
+    <div class="modal-title">${esc(zones().find(z => z.id === zoneId)?.name || '')}</div>
+    <div class="modal-sub">${cycle() === 'week' ? week + '주차 · ' : ''}${idx + 1}번째 담당</div>
+    <label class="field">학생</label>
+    <select id="pSel">
+      <option value="">— 비우기 —</option>
+      ${students.map(s => `<option value="${s.id}"${s.id === cur ? ' selected' : ''}>${s.number}번 ${esc(s.name)}${used.has(s.id) && s.id !== cur ? ' (이미 배정됨)' : ''}</option>`).join('')}
+    </select>
+    <div class="modal-acts">
+      <button class="btn btn-ghost" id="pCancel">취소</button>
+      <button class="btn btn-primary" id="pOk">저장</button>
+    </div>`);
+  $('#pCancel').onclick = closeModal;
+  $('#pOk').onclick = async () => {
+    const v = $('#pSel').value;
+    const map = JSON.parse(JSON.stringify(assign[week] || {}));
+    zones().forEach(z => { if(!map[z.id]) map[z.id] = []; });
+    const arr = map[zoneId];
+    while(arr.length < idx) arr.push(null);
+    if(v) arr[idx] = v; else arr.splice(idx, 1);
+    await save({ cleaningAssign: { ...assign, [week]: map } });
+    closeModal(); showToast('저장했습니다 ✓');
+  };
+}
+
+// ── 구역 관리 ───────────────────────────────────────────────
+function openZoneEditor(){
+  const list = zones().length ? zones() : [];
+  openModal(`
+    <div class="modal-title">청소 구역 설정</div>
+    <div class="modal-sub">구역 이름과 필요한 인원, 할 일을 정합니다. 줄을 비우면 그 구역은 사라집니다.</div>
+    <div id="zList">${list.map((z,i) => zoneRow(z,i)).join('')}</div>
+    <button class="btn btn-ghost btn-sm" id="zAdd" style="margin-top:8px">＋ 구역 추가</button>
+    <div class="hr"></div>
+    <label class="field">배정 주기</label>
+    <select id="zCycle" style="max-width:220px">
+      <option value="month"${cycle()==='month'?' selected':''}>월 단위 (한 달 같은 구역)</option>
+      <option value="week"${cycle()==='week'?' selected':''}>주 단위 (1~4주차 로테이션)</option>
+    </select>
+    <div class="modal-acts">
+      <button class="btn btn-ghost" id="zCancel">취소</button>
+      <button class="btn btn-primary" id="zSave">저장</button>
+    </div>`, { large:true });
+
+  const bind = () => $$('[data-zdel]').forEach(b => b.onclick = () => { b.closest('.zrow').remove(); });
+  bind();
+  $('#zAdd').onclick = () => {
+    const i = $$('.zrow').length;
+    $('#zList').insertAdjacentHTML('beforeend', zoneRow({ id:'z' + Date.now() + i, name:'', need:1, tasks:'' }, i));
+    bind();
+  };
+  $('#zCancel').onclick = closeModal;
+  $('#zSave').onclick = async () => {
+    const next = $$('.zrow').map(r => ({
+      id:   r.dataset.zid,
+      name: r.querySelector('.zn').value.trim(),
+      need: Math.max(1, parseInt(r.querySelector('.zc').value, 10) || 1),
+      tasks:r.querySelector('.zt').value.trim(),
+    })).filter(z => z.name);
+    await save({ cleaning: { ...(cleaning || {}), zones: next, cycle: $('#zCycle').value } });
+    closeModal(); showToast('구역을 저장했습니다 ✓');
+  };
+}
+const zoneRow = (z, i) => `<div class="zrow" data-zid="${z.id}" style="display:flex;gap:8px;margin-bottom:8px;align-items:center">
+  <input class="zn" type="text" value="${esc(z.name)}" placeholder="구역 이름" style="flex:1.2">
+  <input class="zc" type="number" value="${z.need||1}" min="1" max="20" style="width:80px" title="인원">
+  <input class="zt" type="text" value="${esc(z.tasks||'')}" placeholder="할 일 (선택)" style="flex:2">
+  <button class="btn btn-ghost btn-sm" data-zdel="${i}">✕</button>
+</div>`;
+
+// ── 인쇄 ────────────────────────────────────────────────────
+function sheetHtml(){
+  const ws = weeks();
+  const head = cycle() === 'week'
+    ? `<tr><th>구역</th>${ws.map(w => `<th>${w}주차</th>`).join('')}</tr>`
+    : '<tr><th>구역</th><th>담당</th><th>할 일</th></tr>';
+  const body = zones().map(z => {
+    if(cycle() === 'week')
+      return `<tr><td><b>${esc(z.name)}</b></td>${ws.map(w =>
+        `<td>${((assign[w]?.[z.id]) || []).map(id => { const s = stOf(id); return s ? `${s.number} ${s.name}` : ''; }).join(', ')}</td>`).join('')}</tr>`;
+    return `<tr><td><b>${esc(z.name)}</b></td>
+      <td>${((assign['1']?.[z.id]) || []).map(id => { const s = stOf(id); return s ? `${s.number} ${s.name}` : ''; }).join(', ')}</td>
+      <td style="text-align:left;font-size:9pt">${esc(z.tasks || '')}</td></tr>`;
+  }).join('');
+  return `<div class="sheet">
+    <h2>${esc(CLASS_TITLE)} ${ymLabel(ym)} 청소 구역</h2>
+    <div class="sheet-sub">${cycle() === 'week' ? '주차별 로테이션' : '이 달 한 달 동안'}</div>
+    <table>${head}${body}</table>
+  </div>`;
+}
+
+// ── 화면 ────────────────────────────────────────────────────
+function zoneHtml(z){
+  const arr = assign[week]?.[z.id] || [];
+  const need = Math.max(z.need || 1, arr.length);
+  const t = ctx.teacher;
+  let slots = '';
+  for(let i = 0; i < need; i++){
+    const s = stOf(arr[i]);
+    const mine = !t && arr[i] === ctx.student.id;
+    slots += `<button class="slot ${s ? 'filled' : 'empty'}${mine ? ' me' : ''}${t ? ' click' : ''}"
+      ${t ? `data-z="${z.id}" data-i="${i}"` : 'disabled'}>
+      ${s ? `${esc(s.name)}<span class="no">${s.number}번${mine ? ' · 나' : ''}</span>` : '비어 있음'}
+    </button>`;
+  }
+  return `<div class="zone">
+    <div class="zone-head">
+      <div>
+        <div class="zone-name">${esc(z.name)}</div>
+        ${z.tasks ? `<div class="small muted" style="margin-top:3px">${esc(z.tasks)}</div>` : ''}
+      </div>
+      <span class="pill ${arr.filter(Boolean).length >= (z.need||1) ? 'pill-ok' : 'pill-warn'}">${arr.filter(Boolean).length} / ${z.need||1}명</span>
+    </div>
+    <div class="slots">${slots}</div>
+  </div>`;
+}
+
+function myBox(){
+  const found = [];
+  for(const w of weeks())
+    for(const z of zones())
+      if((assign[w]?.[z.id] || []).includes(ctx.student.id)) found.push({ w, z });
+  if(!found.length)
+    return `<div class="notice panel" style="text-align:center"><div style="font-size:28px">🧹</div>
+      <div class="small muted" style="margin-top:8px">아직 청소 구역이 정해지지 않았어요.</div></div>`;
+  return found.map(f => {
+    const mates = (assign[f.w]?.[f.z.id] || []).filter(id => id !== ctx.student.id)
+      .map(id => stOf(id)).filter(Boolean).map(s => `${s.number}번 ${s.name}`).join(', ');
+    return `<div class="mine-box">
+      <div class="small muted">${cycle() === 'week' ? f.w + '주차 내 청소 구역' : '이 달 내 청소 구역'}</div>
+      <div style="font-family:'Gmarket Sans',sans-serif;font-size:21px;font-weight:700;margin:6px 0">${esc(f.z.name)}</div>
+      ${f.z.tasks ? `<div class="small" style="color:#BBF7D0">${esc(f.z.tasks)}</div>` : ''}
+      ${mates ? `<div class="small muted" style="margin-top:8px">같은 조: ${esc(mates)}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function render(){
+  const t = ctx.teacher;
+  const empty = !zones().length;
+  setApp(`
+    ${headerHtml({ title:'🧹 청소 배치', sub:`${CLASS_TITLE} · ${ymLabel(ym)}`, teacher:t, user:ctx.user, student:ctx.student })}
+    <div class="wrap">
+      <div class="row-between" style="margin-bottom:14px">
+        <div>
+          <div class="page-title" style="margin-bottom:2px">${ymLabel(ym)} 청소 배치</div>
+          <div class="small muted">월별 활동 → 청소 배치</div>
+        </div>
+        <a class="btn btn-ghost btn-sm" href="monthly.html?m=${ym}">‹ 월별 활동으로</a>
+      </div>
+
+      ${t ? `<div class="panel" style="margin-bottom:14px">
+        <div class="row">
+          <button class="btn" id="bZones">⚙ 구역 설정</button>
+          <button class="btn btn-primary" id="bRotate">⟳ 자동 순환 배정</button>
+          <button class="btn" id="bRandom">🎲 무작위 배정</button>
+          <button class="btn btn-danger" id="bClear">배정 비우기</button>
+          <div class="grow"></div>
+          <select id="paperDir" style="width:auto"><option value="portrait">세로</option><option value="landscape">가로</option></select>
+          <button class="btn btn-ghost" id="bPrint">🖨 구역표 인쇄</button>
+        </div>
+        ${empty ? '<div class="hr"></div><div class="row"><span class="small muted">아직 구역이 없습니다.</span><button class="btn btn-sm" id="bDefault">기본 구역 5개 만들기</button></div>' : ''}
+      </div>` : ''}
+
+      ${!t ? myBox() : ''}
+
+      ${cycle() === 'week' ? `<div class="wtabs">${weeks().map(w =>
+        `<button class="btn btn-sm ${w === week ? 'btn-primary' : 'btn-ghost'}" data-w="${w}">${w}주차</button>`).join('')}</div>` : ''}
+
+      ${empty
+        ? `<div class="empty"><span class="em">🧹</span>${t ? '구역 설정에서 청소 구역을 먼저 만들어주세요.' : '아직 청소 구역이 정해지지 않았습니다.'}</div>`
+        : `<div class="section-title">${cycle() === 'week' ? week + '주차 ' : ''}구역별 담당</div>${zones().map(zoneHtml).join('')}`}
+    </div>`);
+
+  bindHeader(doSignOut);
+  $$('[data-w]').forEach(b => b.onclick = () => { week = b.dataset.w; render(); });
+  if(t){
+    on('#bZones', 'click', openZoneEditor);
+    on('#bRotate', 'click', () => autoAssign('rotate'));
+    on('#bRandom', 'click', () => autoAssign('random'));
+    on('#bClear', 'click', clearAssign);
+    on('#bPrint', 'click', () => printSheet(sheetHtml(), $('#paperDir').value));
+    on('#bDefault', 'click', async () => {
+      await save({ cleaning: { zones: DEFAULT_ZONES, cycle: 'month', rotateOffset: 0 } });
+      showToast('기본 구역을 만들었습니다 ✓');
+    });
+    $$('[data-z]').forEach(b => b.onclick = () => pickStudent(b.dataset.z, Number(b.dataset.i)));
+  }
+}
+
+boot({ onReady: async c => {
+  ctx = c;
+  setApp(loadingHtml());
+  students = await loadStudents();
+  try{
+    const p = await getDoc(monthRef(addYM(ym, -1)));
+    prevOffset = p.exists() ? (p.data().cleaning?.rotateOffset || 0) : 0;
+  }catch{ prevOffset = 0; }
+
+  unsub = onSnapshot(monthRef(ym), snap => {
+    const d = snap.exists() ? snap.data() : {};
+    cleaning = d.cleaning || null;
+    assign = d.cleaningAssign || {};
+    if(!weeks().includes(week)) week = '1';
+    if(!document.querySelector('.modal-bg')) render();
+  }, e => showToast(saveErr(e)));
+}});
+</script>
+</body>
+</html>

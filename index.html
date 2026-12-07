@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>학급 관리 시스템</title>
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
+
+<script type="module">
+import { CLASS_TITLE, SCHOOL_YEAR } from './assets/config.js';
+import { boot, doSignOut } from './assets/auth.js';
+import { getDoc, getDocs, query, where, monthRef, seatsCol, claimRef,
+         slotsCol, resvCol, eventsCol, studentsCol, loadStudents } from './assets/db.js';
+import { setApp, esc, headerHtml, bindHeader, curYM, ymLabel, todayStr,
+         fmtDate, seatLabel, loadingHtml } from './assets/ui.js';
+
+const PAGES = [
+  { href:'monthly.html', em:'📅', tone:'var(--c-month)', title:'월별 학급 활동',
+    desc:'달마다 자리 배치와 청소 구역을 정하고, 지난 달 기록도 그대로 남습니다.',
+    tag:'자리 · 청소', teacherOnly:false },
+  { href:'counseling.html', em:'💬', tone:'var(--c-counsel)', title:'상담',
+    desc:'학생은 상담 시간을 신청하고, 선생님은 상담 내용을 기록합니다.',
+    tag:'신청 · 기록', teacherOnly:false },
+  { href:'events.html', em:'🎪', tone:'var(--c-event)', title:'학급 이벤트',
+    desc:'행사를 만들고 행사마다 학생 소감과 관찰 기록을 모읍니다.',
+    tag:'행사별 기록', teacherOnly:false },
+  { href:'records.html', em:'📘', tone:'var(--c-record)', title:'생기부 자료',
+    desc:'자율 · 진로 · 종합. 모인 기록으로 생기부 초안을 만듭니다.',
+    tag:'교사 전용', teacherOnly:true },
+  { href:'student.html', em:'👥', tone:'var(--c-roster)', title:'학생 등록',
+    desc:'학생 추가 · 수정 · 삭제, 명단 붙여넣기, 로그인 연결 확인.',
+    tag:'교사 전용', teacherOnly:true },
+];
+
+const cardHtml = p => `<a class="card" href="${p.href}" style="--tone:${p.tone}">
+  <span class="card-em">${p.em}</span>
+  <div class="card-title">${p.title}</div>
+  <div class="card-desc">${p.desc}</div>
+  <div class="card-tag">${p.tag}</div>
+</a>`;
+
+const ym = curYM();
+
+async function teacherStats(){
+  const out = { students:0, linked:0, seatTaken:0, seatTotal:0, slotToday:0, resvToday:0, zonesLeft:null, events:0 };
+  try{
+    const list = await loadStudents();
+    out.students = list.length;
+    out.linked = list.filter(s => s.uid).length;
+  }catch{}
+  try{
+    const m = await getDoc(monthRef(ym));
+    const d = m.exists() ? m.data() : {};
+    const st = d.seating;
+    if(st){
+      const all = st.blocks * st.rows * st.cols;
+      out.seatTotal = all - (st.disabled?.length || 0);
+    }
+    const cl = d.cleaning;
+    if(cl?.zones?.length){
+      const assign = (d.cleaningAssign && d.cleaningAssign['1']) || {};
+      out.zonesLeft = cl.zones.filter(z => !(assign[z.id]?.length)).length;
+    }
+  }catch{}
+  try{ out.seatTaken = (await getDocs(seatsCol(ym))).size; }catch{}
+  try{
+    const t = todayStr();
+    const slots = await getDocs(query(slotsCol(), where('date','==',t)));
+    out.slotToday = slots.size;
+    out.resvToday = slots.docs.filter(d => d.data().taken).length;
+  }catch{}
+  try{ out.events = (await getDocs(eventsCol())).size; }catch{}
+  return out;
+}
+
+async function studentStats(student, uid){
+  const out = { seat:null, resv:[] };
+  try{
+    const c = await getDoc(claimRef(ym, student.id));
+    if(c.exists()) out.seat = c.data().seatId;
+  }catch{}
+  try{
+    const r = await getDocs(query(resvCol(), where('uid','==',uid)));
+    out.resv = r.docs.map(d => ({ id:d.id, ...d.data() }))
+      .filter(x => x.date >= todayStr()).sort((a,b) => (a.date+a.time).localeCompare(b.date+b.time));
+  }catch{}
+  return out;
+}
+
+function render({ user, teacher, student }, stats){
+  const list = PAGES.filter(p => teacher || !p.teacherOnly);
+  const name = teacher ? (user.displayName || '선생님') : student.name;
+
+  let board = '';
+  if(teacher){
+    const s = stats;
+    board = `<div class="section-title">${ymLabel(ym)} 한눈에</div>
+      <div class="stats">
+        <div class="stat"><div class="stat-n">${s.students}</div><div class="stat-l">등록 학생</div></div>
+        <div class="stat"><div class="stat-n">${s.linked}</div><div class="stat-l">로그인 연결됨</div></div>
+        <div class="stat"><div class="stat-n">${s.seatTotal ? s.seatTaken + ' / ' + s.seatTotal : '—'}</div><div class="stat-l">자리 선택</div></div>
+        <div class="stat"><div class="stat-n">${s.slotToday ? s.resvToday + ' / ' + s.slotToday : '—'}</div><div class="stat-l">오늘 상담</div></div>
+        <div class="stat"><div class="stat-n">${s.zonesLeft === null ? '—' : s.zonesLeft}</div><div class="stat-l">청소 미배정 구역</div></div>
+        <div class="stat"><div class="stat-n">${s.events}</div><div class="stat-l">등록된 행사</div></div>
+      </div>`;
+  }else{
+    const seat = stats.seat ? seatLabel(stats.seat) : '아직 고르지 않았어요';
+    const r = stats.resv[0];
+    const resv = r ? `${fmtDate(r.date)} ${r.time}` : '예약 없음';
+    board = `<div class="section-title">내 정보</div>
+      <div class="stats">
+        <div class="stat"><div class="stat-n" style="font-size:18px">${esc(seat)}</div><div class="stat-l">${ymLabel(ym)} 내 자리</div></div>
+        <div class="stat"><div class="stat-n" style="font-size:18px">${esc(resv)}</div><div class="stat-l">다가오는 상담</div></div>
+      </div>`;
+  }
+
+  setApp(`
+    ${headerHtml({ title:'🏫 ' + CLASS_TITLE, teacher, user, student })}
+    <div class="wrap wrap-narrow">
+      <div class="page-title">${teacher ? '안녕하세요, ' : ''}<span style="color:var(--glow)">${esc(name)}</span>${teacher ? '님' : '아, 안녕!'}</div>
+      <div class="page-sub">${teacher
+        ? `${SCHOOL_YEAR}학년도 ${esc(CLASS_TITLE)} 학급 관리 시스템입니다. 관리할 곳을 고르세요.`
+        : '하고 싶은 활동을 골라보세요.'}</div>
+      ${board}
+      <div class="section-title">${teacher ? '페이지' : '우리 반 활동'}</div>
+      <div class="cards">${list.map(cardHtml).join('')}</div>
+      ${teacher ? `<div class="panel" style="margin-top:26px">
+        <div class="small muted" style="line-height:2">
+          <b>알아두기</b><br>
+          · 교사 이메일을 바꿀 때는 <code>assets/config.js</code> 와 <code>firestore.rules</code> 를 <b>둘 다</b> 고쳐야 합니다.<br>
+          · 보안 규칙은 Firebase 콘솔에서 직접 [게시] 해야 적용됩니다.<br>
+          · 학생에게는 생기부 자료와 상담 기록이 어떤 경우에도 보이지 않습니다.
+        </div>
+      </div>` : ''}
+    </div>`);
+  bindHeader(doSignOut);
+}
+
+boot({ onReady: async ctx => {
+  setApp(loadingHtml());
+  const stats = ctx.teacher ? await teacherStats() : await studentStats(ctx.student, ctx.user.uid);
+  render(ctx, stats);
+}});
+</script>
+</body>
+</html>

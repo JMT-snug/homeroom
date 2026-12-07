@@ -1,0 +1,79 @@
+// Firebase 초기화와 Firestore 경로 — 모든 페이지가 여기만 바라봅니다.
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }
+  from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import { getFirestore, doc, collection, getDoc, getDocs, setDoc, addDoc, updateDoc,
+         deleteDoc, onSnapshot, query, where, orderBy, limit, runTransaction, writeBatch }
+  from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import { FIREBASE_CONFIG, FIREBASE_READY, CLASS_ID, TEACHER_EMAILS } from './config.js';
+
+export { doc, collection, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot,
+         query, where, orderBy, limit, runTransaction, writeBatch,
+         signInWithPopup, signOut, onAuthStateChanged };
+
+export const app  = FIREBASE_READY ? initializeApp(FIREBASE_CONFIG) : null;
+export const auth = app ? getAuth(app) : null;
+export const db   = app ? getFirestore(app) : null;
+export const provider = new GoogleAuthProvider();
+
+// ── 경로 ────────────────────────────────────────────────────
+const C = (...p) => collection(db, 'classes', CLASS_ID, ...p);
+const D = (...p) => doc(db, 'classes', CLASS_ID, ...p);
+
+export const classRef    = ()        => doc(db, 'classes', CLASS_ID);
+export const studentsCol = ()        => C('students');
+export const studentRef  = id        => D('students', id);
+export const monthsCol   = ()        => C('months');
+export const monthRef    = ym        => D('months', ym);
+export const seatsCol    = ym        => C('months', ym, 'seats');
+export const seatRef     = (ym, id)  => D('months', ym, 'seats', id);
+export const claimsCol   = ym        => C('months', ym, 'seatClaims');
+export const claimRef    = (ym, sid) => D('months', ym, 'seatClaims', sid);
+export const slotsCol    = ()        => C('counselSlots');
+export const slotRef     = id        => D('counselSlots', id);
+export const resvCol     = ()        => C('counselResv');
+export const resvRef     = id        => D('counselResv', id);
+export const logsCol     = ()        => C('counselLogs');
+export const logRef      = id        => D('counselLogs', id);
+export const eventsCol   = ()        => C('events');
+export const eventRef    = id        => D('events', id);
+export const evRecCol    = eid       => C('events', eid, 'records');
+export const evRecRef    = (eid,sid) => D('events', eid, 'records', sid);
+export const evNoteCol   = eid       => C('events', eid, 'teacherNotes');
+export const evNoteRef   = (eid,sid) => D('events', eid, 'teacherNotes', sid);
+export const draftsCol   = ()        => C('drafts');
+export const draftRef    = sid       => D('drafts', sid);
+export const secretRef   = ()        => D('secrets', 'ai');
+
+// ── 공통 조회 ───────────────────────────────────────────────
+export const isTeacherEmail = e =>
+  !!e && TEACHER_EMAILS.some(t => t.toLowerCase() === String(e).toLowerCase());
+
+export const studentIdOf = n => 'student_' + String(n).padStart(2, '0');
+export const nowIso = () => new Date().toISOString();
+
+export async function loadStudents(){
+  try{
+    const s = await getDocs(query(studentsCol(), orderBy('number')));
+    return s.docs.map(d => ({ id:d.id, ...d.data() }));
+  }catch(e){ console.error(e); return []; }
+}
+
+export async function findStudentByEmail(email){
+  try{
+    const s = await getDocs(query(studentsCol(), where('email','==',String(email).toLowerCase())));
+    if(s.empty) return null;
+    const d = s.docs[0];
+    return { id:d.id, ...d.data() };
+  }catch(e){ console.error(e); return null; }
+}
+
+// 저장 실패 사유를 사람 말로
+export function saveErr(e){
+  const m = String(e?.code || e?.message || e);
+  if(m.includes('permission-denied'))
+    return '권한이 없습니다. firestore.rules 의 교사 이메일 목록이 config.js 와 같은지 확인하세요.';
+  if(m.includes('unavailable') || m.includes('network'))
+    return '네트워크 문제로 저장하지 못했습니다. 잠시 뒤 다시 시도하세요.';
+  return '저장 실패: ' + m;
+}

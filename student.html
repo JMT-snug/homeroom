@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>학생 등록 · 학급 관리 시스템</title>
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
+
+<script type="module">
+import { CLASS_TITLE } from './assets/config.js';
+import { boot, doSignOut } from './assets/auth.js';
+import { db, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, query, where, orderBy,
+         studentsCol, studentRef, monthsCol, seatsCol, seatRef, claimRef,
+         slotRef, resvCol, resvRef, logsCol, logRef, eventsCol, evRecRef, evNoteRef,
+         draftRef, studentIdOf, nowIso, saveErr } from './assets/db.js';
+import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal,
+         confirmBox, copyText, $, on, loadingHtml } from './assets/ui.js';
+
+const MAX_NUMBER = 60;
+let ctx = null, students = [], unsub = null, bulkRows = [];
+
+const validEmail = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+
+// ── 학생 기록 이동 / 정리 ───────────────────────────────────
+async function eachMonth(fn){
+  const ms = await getDocs(monthsCol());
+  for(const m of ms.docs) await fn(m.id);
+}
+
+/** 번호가 바뀌어 문서 id 가 달라질 때 그 학생의 모든 기록을 따라 옮깁니다. */
+async function migrateStudent(oldId, newId, data){
+  // 자리 + 1인1석 기록 (모든 달)
+  await eachMonth(async ym => {
+    const seats = await getDocs(query(seatsCol(ym), where('studentId','==',oldId)));
+    for(const s of seats.docs)
+      await setDoc(seatRef(ym, s.id), { ...s.data(), studentId:newId, number:data.number, name:data.name }, { merge:true });
+    const c = await getDoc(claimRef(ym, oldId));
+    if(c.exists()){
+      await setDoc(claimRef(ym, newId), c.data());
+      await deleteDoc(claimRef(ym, oldId));
+    }
+  });
+  // 상담 예약
+  const rs = await getDocs(query(resvCol(), where('studentId','==',oldId)));
+  for(const r of rs.docs)
+    await setDoc(resvRef(r.id), { studentId:newId, number:data.number, name:data.name }, { merge:true });
+  // 상담 기록 (참여 학생 목록)
+  const ls = await getDocs(query(logsCol(), where('studentIds','array-contains',oldId)));
+  for(const l of ls.docs)
+    await setDoc(logRef(l.id), { studentIds:(l.data().studentIds || []).map(x => x === oldId ? newId : x) }, { merge:true });
+  // 행사 기록 + 교사 관찰
+  const evs = await getDocs(eventsCol());
+  for(const ev of evs.docs){
+    const r = await getDoc(evRecRef(ev.id, oldId));
+    if(r.exists()){ await setDoc(evRecRef(ev.id, newId), r.data()); await deleteDoc(evRecRef(ev.id, oldId)); }
+    const n = await getDoc(evNoteRef(ev.id, oldId));
+    if(n.exists()){ await setDoc(evNoteRef(ev.id, newId), n.data()); await deleteDoc(evNoteRef(ev.id, oldId)); }
+  }
+  // 생기부 초안
+  const d = await getDoc(draftRef(oldId));
+  if(d.exists()){ await setDoc(draftRef(newId), d.data()); await deleteDoc(draftRef(oldId)); }
+}
+
+/** 학생을 지우기 전에 자리·예약·기록을 비웁니다. */
+async function releaseStudent(sid){
+  await eachMonth(async ym => {
+    const seats = await getDocs(query(seatsCol(ym), where('studentId','==',sid)));
+    for(const s of seats.docs) await deleteDoc(seatRef(ym, s.id)).catch(() => {});
+    await deleteDoc(claimRef(ym, sid)).catch(() => {});
+  });
+  const rs = await getDocs(query(resvCol(), where('studentId','==',sid)));
+  for(const r of rs.docs){
+    await setDoc(slotRef(r.id), { taken:false }, { merge:true }).catch(() => {});
+    await deleteDoc(resvRef(r.id)).catch(() => {});
+  }
+  const evs = await getDocs(eventsCol());
+  for(const ev of evs.docs){
+    await deleteDoc(evRecRef(ev.id, sid)).catch(() => {});
+    await deleteDoc(evNoteRef(ev.id, sid)).catch(() => {});
+  }
+  await deleteDoc(draftRef(sid)).catch(() => {});
+  const ls = await getDocs(query(logsCol(), where('studentIds','array-contains',sid)));
+  for(const l of ls.docs)
+    await setDoc(logRef(l.id), { studentIds:(l.data().studentIds || []).filter(x => x !== sid) }, { merge:true }).catch(() => {});
+}
+
+// ── 검증 ────────────────────────────────────────────────────
+function checkNew(number, name, email, exceptId){
+  if(!Number.isInteger(number) || number < 1 || number > MAX_NUMBER) return `번호는 1~${MAX_NUMBER} 사이여야 합니다.`;
+  if(!name) return '이름을 입력하세요.';
+  if(email && !validEmail(email)) return '이메일 형식이 올바르지 않습니다.';
+  const id = studentIdOf(number);
+  if(id !== exceptId && students.some(s => s.id === id)) return `${number}번은 이미 있습니다.`;
+  if(email && students.some(s => s.id !== exceptId && (s.email || '').toLowerCase() === email)) return '같은 이메일이 이미 등록되어 있습니다.';
+  return null;
+}
+
+async function addOne(number, name, email){
+  const err = checkNew(number, name, email, null);
+  if(err){ showToast(err); return false; }
+  try{
+    await setDoc(studentRef(studentIdOf(number)),
+      { number, name, email: email || '', uid: null, createdAt: nowIso() });
+    return true;
+  }catch(e){ showToast(saveErr(e)); return false; }
+}
+
+// ── 명단 붙여넣기 ───────────────────────────────────────────
+function parseBulk(text){
+  const out = [];
+  let auto = 0;
+  for(const raw of String(text).split(/\r?\n/)){
+    const line = raw.trim();
+    if(!line) continue;
+    const parts = line.split(/\t|,|\s{2,}|\s+/).map(x => x.trim()).filter(Boolean);
+    if(!parts.length) continue;
+    let number = null, email = '', nameParts = [];
+    for(const p of parts){
+      if(number === null && /^\d{1,2}$/.test(p) && !email && !nameParts.length){ number = Number(p); continue; }
+      if(p.includes('@')){ email = p.toLowerCase(); continue; }
+      nameParts.push(p);
+    }
+    const name = nameParts.join(' ');
+    if(number === null) number = ++auto; else auto = Math.max(auto, number);
+    let status = '신규', bad = false;
+    if(!name){ status = '이름 없음'; bad = true; }
+    else if(email && !validEmail(email)){ status = '이메일 오류'; bad = true; }
+    else if(students.some(s => s.id === studentIdOf(number))){ status = '번호 중복'; bad = true; }
+    else if(out.some(r => r.number === number)){ status = '번호 중복'; bad = true; }
+    else if(email && (students.some(s => (s.email||'').toLowerCase() === email) || out.some(r => r.email === email))){ status = '이메일 중복'; bad = true; }
+    out.push({ number, name, email, status, bad });
+  }
+  return out.sort((a,b) => a.number - b.number);
+}
+
+function bulkPreviewHtml(){
+  if(!bulkRows.length) return '<div class="empty small">왼쪽에 명단을 붙여넣으면 여기에 미리보기가 나옵니다.</div>';
+  const ok = bulkRows.filter(r => !r.bad).length;
+  return `<div class="small muted" style="margin-bottom:8px">추가될 학생 <b style="color:var(--ok)">${ok}명</b>
+      ${bulkRows.length - ok ? `· 건너뜀 <b style="color:var(--bad)">${bulkRows.length - ok}명</b>` : ''}</div>
+    <div style="max-height:320px;overflow:auto"><table class="tbl">
+      <tr><th>번호</th><th>이름</th><th>이메일</th><th>상태</th></tr>
+      ${bulkRows.map(r => `<tr>
+        <td class="num">${r.number}</td><td>${esc(r.name)}</td>
+        <td class="small muted">${esc(r.email || '—')}</td>
+        <td><span class="pill ${r.bad ? 'pill-bad' : 'pill-ok'}">${r.status}</span></td>
+      </tr>`).join('')}
+    </table></div>`;
+}
+
+function openBulk(){
+  openModal(`
+    <div class="modal-title">명단 붙여넣기</div>
+    <div class="modal-sub">엑셀에서 <b>번호 · 이름 · 이메일</b> 순으로 복사해 붙여넣으세요.
+      번호를 빼면 1번부터 차례로 매깁니다. 이메일은 없어도 됩니다.</div>
+    <div class="field-row" style="align-items:stretch">
+      <div><textarea id="bulkText" style="min-height:300px" placeholder="1	홍길동	hong@snu-g.ms.kr
+2	김영희	kim@snu-g.ms.kr"></textarea></div>
+      <div id="bulkPrev">${bulkPreviewHtml()}</div>
+    </div>
+    <div class="modal-acts">
+      <button class="btn btn-ghost" id="bCancel">취소</button>
+      <button class="btn btn-primary" id="bSave">추가하기</button>
+    </div>`, { large:true });
+
+  const paint = () => { $('#bulkPrev').innerHTML = bulkPreviewHtml(); };
+  $('#bulkText').addEventListener('input', e => { bulkRows = parseBulk(e.target.value); paint(); });
+  $('#bCancel').onclick = () => { bulkRows = []; closeModal(); };
+  $('#bSave').onclick = async () => {
+    const rows = bulkRows.filter(r => !r.bad);
+    if(!rows.length){ showToast('추가할 학생이 없습니다.'); return; }
+    $('#bSave').disabled = true;
+    let n = 0;
+    for(const r of rows) if(await addOne(r.number, r.name, r.email)) n++;
+    bulkRows = []; closeModal();
+    showToast(`${n}명 추가했습니다 ✓`);
+  };
+}
+
+// ── 수정 / 삭제 ─────────────────────────────────────────────
+function openEdit(st){
+  openModal(`
+    <div class="modal-title">${esc(st.name)} 수정</div>
+    <div class="modal-sub">번호를 바꾸면 이 학생의 자리 · 상담 · 행사 기록도 함께 옮겨집니다.</div>
+    <div class="field-row">
+      <div style="max-width:110px"><label class="field">번호</label><input type="number" id="eNum" value="${st.number}" min="1" max="${MAX_NUMBER}"></div>
+      <div><label class="field">이름</label><input type="text" id="eName" value="${esc(st.name)}"></div>
+    </div>
+    <div style="margin-top:10px"><label class="field">학교 Google 이메일</label>
+      <input type="email" id="eMail" value="${esc(st.email || '')}" placeholder="example@snu-g.ms.kr"></div>
+    <div class="small muted" style="margin-top:10px">
+      로그인 연결: ${st.uid ? '<span class="pill pill-ok">연결됨</span>' : '<span class="pill pill-off">아직 로그인 안 함</span>'}
+      ${st.uid ? '<button class="btn btn-ghost btn-sm" id="eUnlink" style="margin-left:8px">연결 해제</button>' : ''}
+    </div>
+    <div class="modal-acts">
+      <button class="btn btn-ghost" id="eCancel">취소</button>
+      <button class="btn btn-primary" id="eSave">저장</button>
+    </div>`);
+
+  $('#eCancel').onclick = closeModal;
+  if($('#eUnlink')) $('#eUnlink').onclick = async () => {
+    if(!await confirmBox({ title:'로그인 연결을 해제할까요?',
+      message:'학생이 다시 로그인하면 자동으로 연결됩니다. 계정을 잘못 연결했을 때만 쓰세요.' })) { openEdit(st); return; }
+    try{ await setDoc(studentRef(st.id), { uid:null }, { merge:true }); showToast('연결을 해제했습니다 ✓'); closeModal(); }
+    catch(e){ showToast(saveErr(e)); }
+  };
+  $('#eSave').onclick = async () => {
+    const number = parseInt($('#eNum').value, 10);
+    const name = $('#eName').value.trim();
+    const email = $('#eMail').value.trim().toLowerCase();
+    const err = checkNew(number, name, email, st.id);
+    if(err){ showToast(err); return; }
+    $('#eSave').disabled = true;
+    const newId = studentIdOf(number);
+    const data = { number, name, email, uid: st.uid ?? null, createdAt: st.createdAt || nowIso() };
+    try{
+      if(newId === st.id){
+        await setDoc(studentRef(st.id), data, { merge:true });
+      }else{
+        showToast('기록을 옮기는 중...', 6000);
+        await setDoc(studentRef(newId), data);
+        await migrateStudent(st.id, newId, data);
+        await deleteDoc(studentRef(st.id));
+      }
+      closeModal(); showToast('저장했습니다 ✓');
+    }catch(e){ $('#eSave').disabled = false; showToast(saveErr(e)); }
+  };
+}
+
+async function doDelete(st){
+  const ok = await confirmBox({
+    title:`${st.number}번 ${st.name} 삭제`,
+    message:'이 학생의 <b>자리 · 상담 예약 · 행사 기록 · 생기부 초안</b>이 함께 지워집니다.<br>되돌릴 수 없습니다.',
+    okLabel:'삭제', danger:true });
+  if(!ok) return;
+  showToast('정리하는 중...', 6000);
+  try{
+    await releaseStudent(st.id);
+    await deleteDoc(studentRef(st.id));
+    showToast('삭제했습니다 ✓');
+  }catch(e){ showToast(saveErr(e)); }
+}
+
+// ── 화면 ────────────────────────────────────────────────────
+function tableHtml(){
+  if(!students.length)
+    return `<div class="empty"><span class="em">👥</span>아직 등록된 학생이 없습니다.<br>위에서 한 명씩 추가하거나 명단을 붙여넣으세요.</div>`;
+  return `<table class="tbl">
+    <tr><th style="width:62px">번호</th><th style="width:120px">이름</th><th>학교 이메일</th>
+        <th style="width:110px">로그인</th><th style="width:140px"></th></tr>
+    ${students.map(s => `<tr>
+      <td class="num">${s.number}</td>
+      <td><b>${esc(s.name)}</b></td>
+      <td class="small ${s.email ? 'muted' : 'dim'}">${esc(s.email || '— 미입력')}</td>
+      <td>${s.uid ? '<span class="pill pill-ok">연결됨</span>' : '<span class="pill pill-off">대기</span>'}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button class="btn btn-ghost btn-sm" data-edit="${s.id}">수정</button>
+        <button class="btn btn-danger btn-sm" data-del="${s.id}">삭제</button>
+      </td></tr>`).join('')}
+  </table>`;
+}
+
+function render(){
+  const linked = students.filter(s => s.uid).length;
+  const noMail = students.filter(s => !s.email).length;
+  setApp(`
+    ${headerHtml({ title:'👥 학생 등록', teacher:true, user:ctx.user })}
+    <div class="wrap">
+      <div class="page-title">학생 등록</div>
+      <div class="page-sub">${esc(CLASS_TITLE)} 명단입니다. 이메일을 넣어 두면 학생이 처음 로그인할 때 자동으로 연결됩니다.</div>
+
+      <div class="stats" style="margin-bottom:18px">
+        <div class="stat"><div class="stat-n">${students.length}</div><div class="stat-l">전체 학생</div></div>
+        <div class="stat"><div class="stat-n">${linked}</div><div class="stat-l">로그인 연결됨</div></div>
+        <div class="stat"><div class="stat-n">${students.length - linked}</div><div class="stat-l">아직 로그인 안 함</div></div>
+        <div class="stat"><div class="stat-n">${noMail}</div><div class="stat-l">이메일 미입력</div></div>
+      </div>
+
+      <div class="panel">
+        <div class="row" style="align-items:flex-end">
+          <div style="width:92px"><label class="field">번호</label><input type="number" id="aNum" min="1" max="${MAX_NUMBER}" placeholder="1"></div>
+          <div style="width:140px"><label class="field">이름</label><input type="text" id="aName" placeholder="홍길동"></div>
+          <div class="grow" style="min-width:200px"><label class="field">학교 Google 이메일 (선택)</label><input type="email" id="aMail" placeholder="hong@snu-g.ms.kr"></div>
+          <button class="btn btn-primary" id="bAdd">＋ 추가</button>
+          <button class="btn" id="bBulk">📋 명단 붙여넣기</button>
+          <button class="btn btn-ghost" id="bCopy">복사</button>
+        </div>
+      </div>
+
+      <div class="section-title">명단</div>
+      <div class="panel" style="padding:4px 4px 0">${tableHtml()}</div>
+    </div>`);
+
+  bindHeader(doSignOut);
+  const nextNum = () => { let n = 1; while(students.some(s => s.number === n)) n++; return n; };
+  $('#aNum').value = nextNum();
+
+  on('#bAdd', 'click', async () => {
+    const number = parseInt($('#aNum').value, 10);
+    const name = $('#aName').value.trim();
+    const email = $('#aMail').value.trim().toLowerCase();
+    if(await addOne(number, name, email)){
+      $('#aName').value = ''; $('#aMail').value = '';
+      showToast(`${number}번 ${name} 추가 ✓`);
+      $('#aName').focus();
+    }
+  });
+  ['#aNum','#aName','#aMail'].forEach(s => on(s, 'keydown', e => { if(e.key === 'Enter') $('#bAdd').click(); }));
+  on('#bBulk', 'click', () => { bulkRows = []; openBulk(); });
+  on('#bCopy', 'click', async () => {
+    if(!students.length){ showToast('복사할 명단이 없습니다.'); return; }
+    const txt = students.map(s => `${s.number}\t${s.name}\t${s.email || ''}`).join('\n');
+    showToast(await copyText(txt) ? '명단을 복사했습니다 ✓' : '복사에 실패했습니다');
+  });
+  document.querySelectorAll('[data-edit]').forEach(b =>
+    b.addEventListener('click', () => openEdit(students.find(s => s.id === b.dataset.edit))));
+  document.querySelectorAll('[data-del]').forEach(b =>
+    b.addEventListener('click', () => doDelete(students.find(s => s.id === b.dataset.del))));
+}
+
+boot({ teacherOnly:true, onReady: c => {
+  ctx = c;
+  setApp(loadingHtml());
+  if(unsub) unsub();
+  unsub = onSnapshot(query(studentsCol(), orderBy('number')), snap => {
+    students = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+    if(!document.querySelector('.modal-bg')) render();
+  }, e => { console.error(e); showToast(saveErr(e)); });
+}});
+</script>
+</body>
+</html>

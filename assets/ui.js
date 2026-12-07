@@ -1,0 +1,154 @@
+// 화면 공통 조각 — 헤더, 네비, 토스트, 모달, 날짜 도우미
+import { CLASS_TITLE, SCHOOL_YEAR } from './config.js';
+
+export const esc = s => String(s ?? '').replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export const pad = n => String(n).padStart(2, '0');
+
+export function setApp(html){ document.getElementById('app').innerHTML = html; }
+export function appEl(){ return document.getElementById('app'); }
+export const $  = sel => document.querySelector(sel);
+export const $$ = sel => Array.from(document.querySelectorAll(sel));
+export const on = (sel, ev, fn) => { const el = $(sel); if(el) el.addEventListener(ev, fn); return el; };
+
+export function loadingHtml(msg = '불러오는 중...'){
+  return `<div class="loading-screen"><div class="spinner"></div><div class="small">${esc(msg)}</div></div>`;
+}
+
+let toastT = null;
+export function showToast(msg, dur = 2600){
+  let el = document.getElementById('toast');
+  if(!el){ el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+  el.textContent = msg; el.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => el.classList.remove('show'), dur);
+}
+
+function modalRoot(){
+  let r = document.getElementById('modalRoot');
+  if(!r){ r = document.createElement('div'); r.id = 'modalRoot'; document.body.appendChild(r); }
+  return r;
+}
+export function closeModal(){ modalRoot().innerHTML = ''; }
+export function openModal(innerHtml, { large = false } = {}){
+  modalRoot().innerHTML = `<div class="modal-bg" id="modalBg"><div class="modal${large?' modal-lg':''}">${innerHtml}</div></div>`;
+  const bg = document.getElementById('modalBg');
+  bg.addEventListener('click', e => { if(e.target === bg) closeModal(); });
+}
+export function confirmBox({ title, message = '', okLabel = '확인', danger = false }){
+  return new Promise(resolve => {
+    openModal(`
+      <div class="modal-title">${esc(title)}</div>
+      <div class="modal-sub">${message}</div>
+      <div class="modal-acts">
+        <button class="btn btn-ghost" id="cbNo">취소</button>
+        <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="cbYes">${esc(okLabel)}</button>
+      </div>`);
+    document.getElementById('cbNo').onclick  = () => { closeModal(); resolve(false); };
+    document.getElementById('cbYes').onclick = () => { closeModal(); resolve(true); };
+  });
+}
+
+// ── 네비게이션 ──────────────────────────────────────────────
+export const NAV = [
+  { href:'index.html',      label:'🏠 홈',        teacher:false },
+  { href:'monthly.html',    label:'📅 월별 활동', teacher:false },
+  { href:'counseling.html', label:'💬 상담',      teacher:false },
+  { href:'events.html',     label:'🎪 학급 이벤트', teacher:false },
+  { href:'records.html',    label:'📘 생기부',    teacher:true  },
+  { href:'student.html',    label:'👥 학생 등록', teacher:true  },
+];
+const here = () => (location.pathname.split('/').pop() || 'index.html');
+
+export function navHtml(teacher){
+  const items = NAV.filter(n => teacher || !n.teacher);
+  const cur = here();
+  return `<nav class="nav">${items.map(n =>
+    `<a href="${n.href}"${n.href === cur ? ' class="on"' : ''}>${n.label}</a>`).join('')}</nav>`;
+}
+
+export function headerHtml({ title, sub, teacher, user, student }){
+  const name = teacher ? (user?.displayName || '선생님') : (student?.name || '');
+  return `<div class="header">
+    <div class="header-left">
+      <div>
+        <div class="header-title">${title}</div>
+        <div class="header-sub">${esc(sub || `${CLASS_TITLE} · ${SCHOOL_YEAR}학년도`)}</div>
+      </div>
+      ${teacher ? '<span class="badge-teacher">교사</span>' : ''}
+    </div>
+    <div class="header-right">
+      ${navHtml(teacher)}
+      ${user?.photoURL ? `<img class="user-avatar" src="${user.photoURL}" referrerpolicy="no-referrer" alt="">` : ''}
+      <span class="user-name">${esc(name)}</span>
+      <button class="btn btn-ghost btn-sm" id="btnSignOut">로그아웃</button>
+    </div>
+  </div>`;
+}
+export function bindHeader(onSignOut){ on('#btnSignOut', 'click', onSignOut); }
+
+// ── 날짜 ────────────────────────────────────────────────────
+const DOW = ['일','월','화','수','목','금','토'];
+export const dstr = (y,m,d) => `${y}-${pad(m)}-${pad(d)}`;
+export function todayStr(){ const t = new Date(); return dstr(t.getFullYear(), t.getMonth()+1, t.getDate()); }
+export function curYM(){ const t = new Date(); return `${t.getFullYear()}-${pad(t.getMonth()+1)}`; }
+export function ymLabel(ym){ const [y,m] = ym.split('-'); return `${y}년 ${Number(m)}월`; }
+export function addYM(ym, delta){
+  const [y,m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}`;
+}
+export function ymFromQuery(){
+  const v = new URLSearchParams(location.search).get('m');
+  return /^\d{4}-\d{2}$/.test(v || '') ? v : curYM();
+}
+export function fmtDate(ds){
+  if(!ds) return '';
+  const [y,m,d] = ds.split('-').map(Number);
+  return `${m}월 ${d}일 (${DOW[new Date(y, m-1, d).getDay()]})`;
+}
+export function fmtDateFull(ds){
+  if(!ds) return '';
+  const [y,m,d] = ds.split('-').map(Number);
+  return `${y}년 ${m}월 ${d}일 (${DOW[new Date(y, m-1, d).getDay()]})`;
+}
+export function fmtWhen(iso){
+  if(!iso) return '';
+  const d = new Date(iso);
+  if(isNaN(d)) return '';
+  return d.toLocaleString('ko-KR', { month:'long', day:'numeric', hour:'2-digit', minute:'2-digit' });
+}
+export const toMin  = t => { const [h,m] = String(t).split(':').map(Number); return h*60 + m; };
+export const toTime = m => pad(Math.floor(m/60)) + ':' + pad(m%60);
+export function addDays(ds, n){
+  const [y,m,d] = ds.split('-').map(Number);
+  const t = new Date(y, m-1, d + n);
+  return dstr(t.getFullYear(), t.getMonth()+1, t.getDate());
+}
+
+export async function copyText(text){
+  try{ await navigator.clipboard.writeText(text); return true; }
+  catch{
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    let ok = false; try{ ok = document.execCommand('copy'); }catch{}
+    ta.remove(); return ok;
+  }
+}
+
+// 인쇄: 용지 방향을 지정해 .print-only 영역만 출력
+export function printSheet(html, dir = 'portrait'){
+  let root = document.getElementById('printRoot');
+  if(!root){ root = document.createElement('div'); root.id = 'printRoot'; root.className = 'print-only'; document.body.appendChild(root); }
+  let st = document.getElementById('printPage');
+  if(!st){ st = document.createElement('style'); st.id = 'printPage'; document.head.appendChild(st); }
+  st.textContent = `@page{size:A4 ${dir};margin:8mm;}`;
+  root.innerHTML = html;
+  window.print();
+}
+
+// 좌석 id("분단-줄-열") → 사람이 읽는 이름
+export const seatLabel = id => {
+  const [b,r,c] = String(id).split('-');
+  return `${b}분단 ${r}줄 ${c}번`;
+};

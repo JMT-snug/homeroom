@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>월별 학급 활동 · 학급 관리 시스템</title>
+<link rel="stylesheet" href="assets/app.css">
+<style>
+.mpick{display:flex;align-items:center;gap:12px;background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);padding:12px 16px;margin-bottom:22px;flex-wrap:wrap;}
+.mpick .ym{font-family:'Gmarket Sans',sans-serif;font-size:21px;font-weight:700;min-width:150px;text-align:center;}
+.mchips{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;}
+.mchip{font-size:12px;font-weight:700;border:1px solid var(--border);border-radius:999px;padding:5px 11px;
+  background:transparent;color:var(--muted);}
+.mchip:hover{border-color:var(--glow);color:var(--text);}
+.mchip.on{background:rgba(99,102,241,.2);border-color:rgba(129,140,248,.6);color:#fff;}
+</style>
+</head>
+<body>
+<div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
+
+<script type="module">
+import { boot, doSignOut } from './assets/auth.js';
+import { getDoc, getDocs, setDoc, monthRef, monthsCol, seatsCol, saveErr } from './assets/db.js';
+import { setApp, esc, headerHtml, bindHeader, showToast, confirmBox, loadingHtml,
+         curYM, ymLabel, addYM, ymFromQuery, $, on } from './assets/ui.js';
+
+let ctx = null, ym = ymFromQuery(), info = null, knownMonths = [];
+
+async function load(){
+  const m = await getDoc(monthRef(ym));
+  const d = m.exists() ? m.data() : {};
+  let taken = 0;
+  try{ taken = (await getDocs(seatsCol(ym))).size; }catch{}
+  const st = d.seating;
+  const total = st ? st.blocks * st.rows * st.cols - (st.disabled?.length || 0) : 0;
+  const zones = d.cleaning?.zones || [];
+  const cycle = d.cleaning?.cycle || 'month';
+  const assign = d.cleaningAssign || {};
+  const weeks = cycle === 'week' ? ['1','2','3','4'] : ['1'];
+  let filled = 0, slots = 0;
+  for(const w of weeks) for(const z of zones){ slots++; if((assign[w]?.[z.id] || []).length) filled++; }
+  info = { seatSet: !!st, taken, total, zones:zones.length, cycle, filled, slots, mode: st?.mode || 'closed' };
+  try{
+    const ms = await getDocs(monthsCol());
+    knownMonths = ms.docs.map(d => d.id).filter(x => /^\d{4}-\d{2}$/.test(x)).sort().reverse().slice(0, 8);
+  }catch{ knownMonths = []; }
+  if(!knownMonths.includes(ym)) knownMonths = [ym, ...knownMonths].sort().reverse();
+}
+
+const MODE_LABEL = { closed:'닫힘', open:'선택 진행 중', scheduled:'예약 공개' };
+
+async function copyPrevMonth(){
+  const prev = addYM(ym, -1);
+  const p = await getDoc(monthRef(prev));
+  if(!p.exists() || (!p.data().seating && !p.data().cleaning)){
+    showToast(`${ymLabel(prev)} 에 복사할 설정이 없습니다.`); return;
+  }
+  const ok = await confirmBox({ title:`${ymLabel(prev)} 설정을 가져올까요?`,
+    message:'자리 배치 모양(분단·줄·열, 사용 안 하는 자리)과 청소 구역 목록만 가져옵니다.<br>누가 어디에 앉았는지, 누가 어느 구역인지는 가져오지 않습니다.' });
+  if(!ok) return;
+  const d = p.data();
+  const patch = {};
+  if(d.seating) patch.seating = { ...d.seating, mode:'closed', openAt:'', closeAt:'', published:false };
+  if(d.cleaning) patch.cleaning = { ...d.cleaning };
+  try{
+    await setDoc(monthRef(ym), patch, { merge:true });
+    showToast('가져왔습니다 ✓');
+    await load(); render();
+  }catch(e){ showToast(saveErr(e)); }
+}
+
+function render(){
+  const t = ctx.teacher;
+  const seatStat = info.seatSet
+    ? `${info.taken} / ${info.total}석 선택됨 · ${MODE_LABEL[info.mode] || info.mode}`
+    : '아직 자리 배치를 만들지 않았습니다';
+  const cleanStat = info.zones
+    ? `구역 ${info.zones}개 · ${info.cycle === 'week' ? '주 단위' : '월 단위'} · 배정 ${info.filled}/${info.slots}`
+    : '아직 청소 구역을 만들지 않았습니다';
+
+  setApp(`
+    ${headerHtml({ title:'📅 월별 학급 활동', teacher:t, user:ctx.user, student:ctx.student })}
+    <div class="wrap wrap-narrow">
+      <div class="page-title">월별 학급 활동</div>
+      <div class="page-sub">달마다 자리와 청소 구역을 따로 정합니다. 지난 달 기록도 그대로 남아 있어요.</div>
+
+      <div class="mpick">
+        <button class="btn btn-ghost btn-sm" id="bPrev">‹ 이전 달</button>
+        <div class="ym">${ymLabel(ym)}</div>
+        <button class="btn btn-ghost btn-sm" id="bNext">다음 달 ›</button>
+        <div class="mchips">
+          ${knownMonths.map(m => `<button class="mchip${m === ym ? ' on' : ''}" data-m="${m}">${ymLabel(m).replace('년 ', '.').replace('월','')}</button>`).join('')}
+        </div>
+      </div>
+
+      <div class="cards">
+        <a class="card" href="seating.html?m=${ym}" style="--tone:var(--c-month)">
+          <span class="card-em">🪑</span>
+          <div class="card-title">자리 배치</div>
+          <div class="card-desc">앉고 싶은 자리를 먼저 누른 사람이 가져갑니다. 선생님은 직접 배정하거나 옮길 수 있어요.</div>
+          <div class="card-stat">${esc(seatStat)}</div>
+        </a>
+        <a class="card" href="cleaning.html?m=${ym}" style="--tone:var(--c-clean)">
+          <span class="card-em">🧹</span>
+          <div class="card-title">청소 배치</div>
+          <div class="card-desc">구역을 정하고 자동 순환 · 무작위 · 직접 배정으로 나눕니다. 교실에 붙일 구역표도 인쇄돼요.</div>
+          <div class="card-stat">${esc(cleanStat)}</div>
+        </a>
+      </div>
+
+      ${t ? `<div class="panel" style="margin-top:20px">
+        <div class="row-between">
+          <div class="small muted">새 달을 열 때 지난 달의 <b>배치 모양과 청소 구역</b>을 그대로 가져올 수 있습니다.</div>
+          <button class="btn" id="bCopyPrev">⟲ ${ymLabel(addYM(ym,-1))} 설정 가져오기</button>
+        </div>
+      </div>` : ''}
+    </div>`);
+
+  bindHeader(doSignOut);
+  const go = m => { ym = m; history.replaceState(null, '', `monthly.html?m=${m}`); setApp(loadingHtml()); load().then(render); };
+  on('#bPrev', 'click', () => go(addYM(ym, -1)));
+  on('#bNext', 'click', () => go(addYM(ym, 1)));
+  document.querySelectorAll('[data-m]').forEach(b => b.addEventListener('click', () => go(b.dataset.m)));
+  on('#bCopyPrev', 'click', copyPrevMonth);
+}
+
+boot({ onReady: async c => {
+  ctx = c; setApp(loadingHtml());
+  await load(); render();
+}});
+</script>
+</body>
+</html>

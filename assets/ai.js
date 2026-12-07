@@ -1,0 +1,47 @@
+// 생기부 초안 생성 — Apps Script 웹앱을 거쳐 Gemini 를 부릅니다.
+// Gemini API 키는 이 저장소 어디에도 없습니다. Apps Script 스크립트 속성에만 있습니다.
+import { AI_ENDPOINT, AI_READY } from './config.js';
+import { getDoc, secretRef } from './db.js';
+
+let tokenCache = null;
+
+async function aiToken(){
+  if(tokenCache) return tokenCache;
+  const s = await getDoc(secretRef());               // 교사만 읽을 수 있는 문서
+  const t = s.exists() ? (s.data().token || '') : '';
+  if(!t) throw new Error('공유 토큰이 없습니다. README 의 "Apps Script 배포" 6단계를 끝내주세요.');
+  tokenCache = t;
+  return t;
+}
+
+/**
+ * generateDraft({ area, number, chars, tone, items })
+ *   area   '자율' | '진로' | '종합'
+ *   number 학생 번호 (이름·이메일은 보내지 않습니다)
+ *   items  [{ kind, title, date, text }]
+ */
+export async function generateDraft({ area, number, chars = 500, tone = '담백한 관찰 기록체', items = [] }){
+  if(!AI_READY) throw new Error('config.js 의 AI_ENDPOINT 가 비어 있습니다. Apps Script 를 배포하고 주소를 넣어주세요.');
+  if(!items.length) throw new Error('초안에 쓸 자료가 없습니다. 먼저 행사 기록이나 상담 기록을 남겨주세요.');
+
+  const token = await aiToken();
+  let res;
+  try{
+    res = await fetch(AI_ENDPOINT, {
+      method: 'POST',
+      // Apps Script 는 OPTIONS(사전 요청)를 처리하지 못하므로 text/plain 으로 보냅니다
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ token, area, number, chars, tone, items }),
+    });
+  }catch(e){
+    throw new Error('Apps Script 에 연결하지 못했습니다. 웹앱 주소와 배포 상태를 확인하세요.');
+  }
+  let data;
+  try{ data = await res.json(); }
+  catch{ throw new Error('Apps Script 응답을 읽지 못했습니다. 배포 설정(액세스: 모든 사용자)을 확인하세요.'); }
+
+  if(!data.ok) throw new Error(data.error || '초안 생성에 실패했습니다.');
+  return String(data.text || '').trim();
+}
+
+export function resetTokenCache(){ tokenCache = null; }
