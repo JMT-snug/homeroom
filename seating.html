@@ -36,13 +36,12 @@
 <div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
 
 <script type="module">
-import { CLASS_TITLE } from './assets/config.js';
 import { boot, doSignOut } from './assets/auth.js';
 import { db, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, runTransaction, writeBatch,
          monthRef, seatsCol, seatRef, claimsCol, claimRef, loadStudents, nowIso, saveErr }
   from './assets/db.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
-         copyText, printSheet, loadingHtml, ymLabel, ymFromQuery, seatLabel, $, $$, on }
+         copyText, printSheet, loadingHtml, ymLabel, ymFromQuery, seatLabel, classTitle, $, $$, on }
   from './assets/ui.js';
 
 const DEFAULT = { blocks:2, rows:4, cols:2, mode:'closed', openAt:'', closeAt:'', published:false, disabled:[] };
@@ -264,7 +263,7 @@ async function clearAll(){
 
 // ── 복사 / 인쇄 ─────────────────────────────────────────────
 function chartText(){
-  const lines = [`${CLASS_TITLE} ${ymLabel(ym)} 자리 배치`, '(교탁 쪽이 1줄)', ''];
+  const lines = [`${classTitle()} ${ymLabel(ym)} 자리 배치`, '(교탁 쪽이 1줄)', ''];
   for(let r = 1; r <= cfg.rows; r++){
     const parts = [];
     for(let b = 1; b <= cfg.blocks; b++){
@@ -298,7 +297,7 @@ function sheetHtml(withNumbers){
     blocks += `<table><tr><th colspan="${cfg.cols}">${b}분단</th></tr>${rows}</table>`;
   }
   return `<div class="sheet">
-    <h2>${esc(CLASS_TITLE)} ${ymLabel(ym)} 자리 배치</h2>
+    <h2>${esc(classTitle())} ${ymLabel(ym)} 자리 배치</h2>
     <div class="sheet-sub">교탁 ▲ (위쪽이 앞)</div>
     <div class="blocks">${blocks}</div>
   </div>`;
@@ -375,7 +374,7 @@ function teacherPanel(){
 function render(){
   const t = ctx.teacher;
   setApp(`
-    ${headerHtml({ title:'🪑 자리 배치', sub:`${CLASS_TITLE} · ${ymLabel(ym)}`, teacher:t, user:ctx.user, student:ctx.student })}
+    ${headerHtml({ title:'🪑 자리 배치', sub:`${classTitle()} · ${ymLabel(ym)}`, teacher:t, user:ctx.user, student:ctx.student })}
     <div class="wrap">
       <div class="row-between" style="margin-bottom:14px">
         <div>

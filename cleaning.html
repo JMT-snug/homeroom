@@ -26,11 +26,10 @@
 <div id="app"><div class="loading-screen"><div class="spinner"></div><div class="small">로딩 중...</div></div></div>
 
 <script type="module">
-import { CLASS_TITLE } from './assets/config.js';
 import { boot, doSignOut } from './assets/auth.js';
 import { getDoc, setDoc, onSnapshot, monthRef, loadStudents, saveErr } from './assets/db.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
-         printSheet, loadingHtml, ymLabel, addYM, ymFromQuery, $, $$, on } from './assets/ui.js';
+         printSheet, loadingHtml, ymLabel, addYM, ymFromQuery, classTitle, $, $$, on } from './assets/ui.js';
 
 const DEFAULT_ZONES = [
   { id:'z1', name:'칠판 · 교탁',   need:1, tasks:'칠판 지우기, 분필 정리, 교탁 닦기' },
@@ -179,7 +178,7 @@ function sheetHtml(){
       <td style="text-align:left;font-size:9pt">${esc(z.tasks || '')}</td></tr>`;
   }).join('');
   return `<div class="sheet">
-    <h2>${esc(CLASS_TITLE)} ${ymLabel(ym)} 청소 구역</h2>
+    <h2>${esc(classTitle())} ${ymLabel(ym)} 청소 구역</h2>
     <div class="sheet-sub">${cycle() === 'week' ? '주차별 로테이션' : '이 달 한 달 동안'}</div>
     <table>${head}${body}</table>
   </div>`;
@@ -235,7 +234,7 @@ function render(){
   const t = ctx.teacher;
   const empty = !zones().length;
   setApp(`
-    ${headerHtml({ title:'🧹 청소 배치', sub:`${CLASS_TITLE} · ${ymLabel(ym)}`, teacher:t, user:ctx.user, student:ctx.student })}
+    ${headerHtml({ title:'🧹 청소 배치', sub:`${classTitle()} · ${ymLabel(ym)}`, teacher:t, user:ctx.user, student:ctx.student })}
     <div class="wrap">
       <div class="row-between" style="margin-bottom:14px">
         <div>

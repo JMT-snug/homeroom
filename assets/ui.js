@@ -1,6 +1,12 @@
 // 화면 공통 조각 — 헤더, 네비, 토스트, 모달, 날짜 도우미
 import { CLASS_TITLE, SCHOOL_YEAR } from './config.js';
 
+// 활성 학급 이름 — auth.js 가 로그인 직후 넣어 줍니다.
+let CLS = { title: CLASS_TITLE, year: SCHOOL_YEAR };
+export const setClassLabel = (title, year) => { CLS = { title: title || CLASS_TITLE, year: year || SCHOOL_YEAR }; };
+export const classTitle = () => CLS.title;
+export const classYear  = () => CLS.year;
+
 export const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const pad = n => String(n).padStart(2, '0');
@@ -73,7 +79,7 @@ export function headerHtml({ title, sub, teacher, user, student }){
     <div class="header-left">
       <div>
         <div class="header-title">${title}</div>
-        <div class="header-sub">${esc(sub || `${CLASS_TITLE} · ${SCHOOL_YEAR}학년도`)}</div>
+        <div class="header-sub">${esc(sub || `${CLS.title} · ${CLS.year}학년도`)}</div>
       </div>
       ${teacher ? '<span class="badge-teacher">교사</span>' : ''}
     </div>
