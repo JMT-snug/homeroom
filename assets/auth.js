@@ -1,7 +1,7 @@
 // 로그인 흐름 — 각 페이지는 boot() 하나만 부르면 됩니다.
 import { FIREBASE_READY, CLASS_TITLE, SCHOOL_YEAR, CLASS_ID } from './config.js';
 import { auth, provider, signInWithPopup, signOut, onAuthStateChanged,
-         isTeacherEmail, findStudentByEmail, studentRef, setDoc } from './db.js';
+         isTeacherEmail, findStudentByEmail, studentRef, classRef, setDoc } from './db.js';
 import { setApp, esc, loadingHtml } from './ui.js';
 
 const GOOGLE_SVG = `<svg width="20" height="20" viewBox="0 0 24 24">
@@ -12,6 +12,20 @@ const GOOGLE_SVG = `<svg width="20" height="20" viewBox="0 0 24 24">
 </svg>`;
 
 export function doSignOut(){ if(auth) signOut(auth); }
+
+// 학급 문서를 만들어 둡니다. 없어도 하위 컬렉션은 동작하지만,
+// 문서가 하나도 없으면 Firestore 콘솔에서 경로 자체가 보이지 않아 헷갈립니다.
+async function ensureClassDoc(){
+  const [y, g, c] = String(CLASS_ID).split('-');
+  try{
+    await setDoc(classRef(), {
+      title: CLASS_TITLE,
+      year: Number(y) || SCHOOL_YEAR,
+      grade: Number(g) || null,
+      classNo: Number(c) || null,
+    }, { merge:true });
+  }catch(e){ console.warn('학급 문서를 만들지 못했습니다', e); }
+}
 
 function renderSetupNeeded(){
   setApp(`<div class="screen"><div class="card-center">
@@ -71,6 +85,7 @@ export function boot({ teacherOnly = false, onReady }){
     if(!user){ renderLogin(); return; }
 
     if(isTeacherEmail(user.email)){
+      ensureClassDoc();                 // 기다리지 않습니다
       onReady({ user, teacher:true, student:null });
       return;
     }
