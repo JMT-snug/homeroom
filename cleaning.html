@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>청소 배치 · 학급 관리 시스템</title>
-<meta name="version" content="v261208.0809">
+<meta name="version" content="v261208.0828">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .zone{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:11px;}
@@ -240,9 +240,9 @@ function render(){
       <div class="row-between" style="margin-bottom:14px">
         <div>
           <div class="page-title" style="margin-bottom:2px">${ymLabel(ym)} 청소 배치</div>
-          <div class="small muted">월별 활동 → 청소 배치</div>
+          <div class="small muted">청소/자리 → 청소 배치</div>
         </div>
-        <a class="btn btn-ghost btn-sm" href="monthly.html?m=${ym}">‹ 월별 활동으로</a>
+        <a class="btn btn-ghost btn-sm" href="monthly.html?m=${ym}">‹ 청소/자리로</a>
       </div>
 
       ${t ? `<div class="panel" style="margin-bottom:14px">
