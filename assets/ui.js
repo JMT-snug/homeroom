@@ -82,13 +82,25 @@ export function navHtml(teacher){
 /** 이 페이지를 언제 올렸는지. tools/stamp.mjs 가 <meta name="version"> 에 찍어 둡니다. */
 export const appVersion = () => document.querySelector('meta[name="version"]')?.content || '';
 
+/** v261209.0812 → "2026년 12월 9일 08:12" (읽을 수 없는 값이면 빈 글자) */
+export function verLabel(v = appVersion()){
+  const m = /^v(\d{2})(\d{2})(\d{2})\.(\d{2})(\d{2})$/.exec(v || '');
+  if(!m) return '';
+  const [, y, mo, d, h, mi] = m;
+  return `20${y}년 ${Number(mo)}월 ${Number(d)}일 ${h}:${mi}`;
+}
+
 export function headerHtml({ title, sub, teacher, user, student }){
   const name = teacher ? (user?.displayName || '선생님') : (student?.name || '');
+  // 버전은 페이지마다 다릅니다 (고친 페이지에만 새로 찍히니까요). 그래서 각 페이지 헤더에 붙입니다.
+  const v = appVersion(), when = verLabel(v);
   return `<div class="header">
     <div class="header-left">
       <div>
         <div class="header-title">${title}</div>
-        <div class="header-sub">${esc(sub || `${CLS.title} · ${CLS.year}학년도`)}</div>
+        <div class="header-sub">${esc(sub || `${CLS.title} · ${CLS.year}학년도`)}${v
+          ? `<span class="ver" title="${esc(when ? when + ' 에 올린 화면입니다' : '이 화면을 올린 시각')}">${esc(v)}</span>`
+          : ''}</div>
       </div>
       ${teacher ? '<span class="badge-teacher">교사</span>' : ''}
     </div>
@@ -98,8 +110,7 @@ export function headerHtml({ title, sub, teacher, user, student }){
       <span class="user-name">${esc(name)}</span>
       <button class="btn btn-ghost btn-sm" id="btnSignOut">로그아웃</button>
     </div>
-  </div>
-  ${appVersion() ? `<div class="ver" title="이 페이지를 올린 시각입니다">${esc(appVersion())}</div>` : ''}`;
+  </div>`;
 }
 export function bindHeader(onSignOut){ on('#btnSignOut', 'click', onSignOut); }
 

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>학교 행사 · 학급 관리 시스템</title>
-<meta name="version" content="v261208.0851">
+<meta name="version" content="v261209.0833">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .ev{display:block;text-decoration:none;color:inherit;background:var(--surface);border:1px solid var(--border);
@@ -19,6 +19,14 @@
 .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--primary),var(--glow));}
 .rec-cell{max-width:340px;font-size:12.5px;color:var(--muted);line-height:1.65;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+.qbox{margin-bottom:15px;}
+.qlabel{font-family:'Gmarket Sans',sans-serif;font-size:14.5px;font-weight:700;margin-bottom:5px;}
+.ans{white-space:pre-wrap;font-size:13.5px;line-height:1.85;color:var(--muted);}
+.fitem{border:1px solid var(--border);border-radius:12px;padding:11px 12px;margin-bottom:8px;background:var(--surface2);}
+.fitem .fhead{display:flex;gap:7px;align-items:center;margin-bottom:7px;}
+.fitem .fno{font-size:11.5px;font-weight:900;color:var(--glow);min-width:15px;text-align:center;}
+.fitem input{min-width:0;}
+.fhint{display:block;margin-top:0;}
 </style>
 </head>
 <body>
@@ -36,10 +44,89 @@ const AREAS = ['자율','진로','일반'];
 const areaLabel = a => a === '일반' ? '학급 이벤트' : a;
 let ctx = null, students = [], events = [], unsub = null;
 let view = 'list', cur = null, recs = {}, notes = {}, onlyEmpty = false;
+let fdraft = [];                       // 행사 만들기 창에서 고치는 중인 양식
+
+// ── 소감문 양식 ─────────────────────────────────────────────
+// 행사마다 교사가 소감문 항목(질문)을 정해 둘 수 있습니다. 양식이 비어 있으면
+// 예전처럼 소감을 한 칸에 자유롭게 씁니다.
+//   events/{행사}.form            [{ id, label, hint }]
+//   records/{학생}.answers        { 항목id: 답 }
+//   records/{학생}.text           "[항목] 답" 을 이어 붙인 글
+// text 를 함께 넣어 두는 이유: 목록 미리보기와 생기부 자료(records.html)가
+// 예전부터 text 하나만 봅니다. 양식을 넣어도 그쪽을 고치지 않아도 됩니다.
+const PRESET_FORM = [
+  { label:'무엇을 했나요?',             hint:'내가 맡은 일과 한 활동을 적어보세요.' },
+  { label:'무엇을 배우고 느꼈나요?',     hint:'새로 알게 된 점, 어려웠던 점도 좋아요.' },
+  { label:'앞으로 어떻게 하고 싶나요?',  hint:'' },
+];
+const formOf = ev => (Array.isArray(ev?.form) ? ev.form : []).filter(f => f && f.id && f.label);
+const newFid = () => 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+
+function joinAnswers(form, answers){
+  return form.map(f => {
+    const v = String(answers?.[f.id] || '').trim();
+    return v ? `[${f.label}] ${v}` : '';
+  }).filter(Boolean).join('\n');
+}
+/** 화면에 깔린 항목별 입력칸을 모읍니다. */
+function collectAnswers(form){
+  const out = {};
+  form.forEach(f => { out[f.id] = ''; });
+  $$('[data-ans]').forEach(t => { out[t.dataset.ans] = t.value.trim(); });
+  return out;
+}
+/** 답이 모두 비어 있으면 예전에 받아 둔 글을 지우지 않습니다. */
+const recText = (form, answers, prev) => joinAnswers(form, answers) || (prev || '');
+/** 양식을 만들기 전에 한 칸에 받아 둔 소감. 항목에 담기지 않으니 따로 보관합니다. */
+const legacyOf = (r, form) =>
+  r?.legacyText || (form.length && !form.some(f => (r?.answers?.[f.id] || '').trim()) ? (r?.text || '') : '');
+/** 항목별 저장 꾸러미. 예전 소감이 있으면 처음 저장할 때 legacyText 로 옮겨 둡니다. */
+function answerPayload(form, legacy, had){
+  const answers = collectAnswers(form);
+  const out = { answers, text: recText(form, answers, legacy) };
+  if(legacy && !had) out.legacyText = legacy;
+  return out;
+}
 
 // ── 행사 만들기 / 고치기 ────────────────────────────────────
+/** 입력칸에 적힌 값을 fdraft 로 거둬 옵니다 (항목을 더하거나 지우기 직전에). */
+function readFdraft(){
+  fdraft = fdraft.map((f, i) => ({
+    id:    f.id,
+    label: ($(`#fL${i}`) ? $(`#fL${i}`).value : f.label).trim(),
+    hint:  ($(`#fH${i}`) ? $(`#fH${i}`).value : (f.hint || '')).trim(),
+  }));
+}
+function fdraftHtml(){
+  if(!fdraft.length) return '';
+  return fdraft.map((f, i) => `<div class="fitem">
+    <div class="fhead">
+      <span class="fno">${i + 1}</span>
+      <input type="text" id="fL${i}" class="grow" value="${esc(f.label)}" placeholder="질문 또는 항목 이름 (예: 무엇을 느꼈나요?)">
+      <button class="btn btn-ghost btn-sm" data-fup="${i}"${i === 0 ? ' disabled' : ''} title="위로">↑</button>
+      <button class="btn btn-ghost btn-sm" data-fdn="${i}"${i === fdraft.length - 1 ? ' disabled' : ''} title="아래로">↓</button>
+      <button class="btn btn-ghost btn-sm" data-fdel="${i}" title="이 항목 지우기">✕</button>
+    </div>
+    <input type="text" id="fH${i}" class="fhint" value="${esc(f.hint || '')}" placeholder="안내문 (선택) — 학생 입력칸에 흐리게 보입니다">
+  </div>`).join('');
+}
+function renderFdraft(){
+  const box = $('#fList');
+  if(!box) return;
+  box.innerHTML = fdraftHtml();
+  $$('[data-fdel]').forEach(b => b.onclick = () => {
+    readFdraft(); fdraft.splice(Number(b.dataset.fdel), 1); renderFdraft(); });
+  $$('[data-fup]').forEach(b => b.onclick = () => {
+    readFdraft(); const i = Number(b.dataset.fup);
+    [fdraft[i - 1], fdraft[i]] = [fdraft[i], fdraft[i - 1]]; renderFdraft(); });
+  $$('[data-fdn]').forEach(b => b.onclick = () => {
+    readFdraft(); const i = Number(b.dataset.fdn);
+    [fdraft[i + 1], fdraft[i]] = [fdraft[i], fdraft[i + 1]]; renderFdraft(); });
+}
+
 function openEventForm(ev){
-  const e = ev || { title:'', area:'자율', date:todayStr(), place:'', description:'', studentInput:true };
+  const e = ev || { title:'', area:'자율', date:todayStr(), place:'', description:'', studentInput:true, form:[] };
+  fdraft = formOf(e).map(f => ({ ...f }));
   openModal(`
     <div class="modal-title">${ev ? '행사 수정' : '새 행사 만들기'}</div>
     <div class="modal-sub">영역을 <b>자율</b> 또는 <b>진로</b> 로 정해두면 생기부 자료에서 자동으로 그 항목에 모입니다.</div>
@@ -57,12 +144,33 @@ function openEventForm(ev){
     <label class="check${e.studentInput ? ' on' : ''}" id="eSiL" style="margin-top:12px">
       <input type="checkbox" id="eSi" ${e.studentInput ? 'checked' : ''}> 학생이 직접 소감을 쓸 수 있게 하기
     </label>
+    <div class="hr"></div>
+    <div class="row-between" style="margin-bottom:9px">
+      <div>
+        <label class="field" style="margin-bottom:3px">소감문 양식</label>
+        <div class="tiny dim" style="line-height:1.75">항목을 만들면 학생이 항목별로 나눠 씁니다.
+          비워 두면 예전처럼 소감 한 칸에 자유롭게 씁니다.${ev ? '<br>항목을 고쳐도 이미 받은 소감은 지워지지 않습니다.' : ''}</div>
+      </div>
+      <div class="row">
+        <button class="btn btn-ghost btn-sm" id="fPreset">기본 3항목</button>
+        <button class="btn btn-ghost btn-sm" id="fAdd">＋ 항목</button>
+      </div>
+    </div>
+    <div id="fList"></div>
     <div class="modal-acts">
       ${ev ? '<button class="btn btn-danger" id="eDel" style="margin-right:auto">삭제</button>' : ''}
       <button class="btn btn-ghost" id="eCancel">취소</button>
       <button class="btn btn-primary" id="eSave">저장</button>
-    </div>`);
+    </div>`, { large:true });
 
+  renderFdraft();
+  $('#fAdd').onclick = () => { readFdraft(); fdraft.push({ id:newFid(), label:'', hint:'' }); renderFdraft(); };
+  $('#fPreset').onclick = () => {
+    readFdraft();
+    if(fdraft.length){ showToast('이미 항목이 있습니다. ✕ 로 지운 뒤 눌러주세요.'); return; }
+    fdraft = PRESET_FORM.map(f => ({ id:newFid(), ...f }));
+    renderFdraft();
+  };
   $('#eSi').addEventListener('change', ee => $('#eSiL').classList.toggle('on', ee.target.checked));
   $('#eCancel').onclick = closeModal;
   if($('#eDel')) $('#eDel').onclick = async () => {
@@ -76,12 +184,15 @@ function openEventForm(ev){
     }catch(err){ showToast(saveErr(err)); }
   };
   $('#eSave').onclick = async () => {
+    readFdraft();
+    const form = fdraft.filter(f => f.label).map(f => ({ id:f.id, label:f.label, hint:f.hint || '' }));
     const data = {
       title: $('#eT').value.trim(), area: $('#eA').value, date: $('#eD').value,
       place: $('#eP').value.trim(), description: $('#eDesc').value.trim(),
-      studentInput: $('#eSi').checked, updatedAt: nowIso(),
+      studentInput: $('#eSi').checked, form, updatedAt: nowIso(),
     };
     if(!data.title){ showToast('행사 이름을 적어주세요.'); return; }
+    if(fdraft.length !== form.length){ showToast('이름이 빈 양식 항목은 저장하지 않습니다.'); }
     try{
       const id = ev?.id || `ev_${Date.now()}`;
       if(!ev) data.createdAt = nowIso();
@@ -112,11 +223,21 @@ async function openEvent(id){
 
 function openRecord(st){
   const r = recs[st.id] || {}, n = notes[st.id] || {};
+  const form = formOf(cur), ans = r.answers || {};
+  const legacy = legacyOf(r, form);
   openModal(`
     <div class="modal-title">${st.number}번 ${esc(st.name)}</div>
     <div class="modal-sub">${esc(cur.title)} · ${fmtDateFull(cur.date)}</div>
-    <label class="field">학생 소감</label>
-    <textarea id="rText" style="min-height:120px" placeholder="학생이 직접 쓰거나, 선생님이 대신 적을 수 있습니다.">${esc(r.text || '')}</textarea>
+    ${form.length ? `
+      <label class="field">학생 소감 <span class="dim">(양식 ${form.length}항목 · 선생님이 대신 적어도 됩니다)</span></label>
+      ${form.map((f, i) => `<div class="qbox">
+        <div class="qlabel">${i + 1}. ${esc(f.label)}</div>
+        <textarea data-ans="${esc(f.id)}" style="min-height:84px" placeholder="${esc(f.hint || '')}">${esc(ans[f.id] || '')}</textarea>
+      </div>`).join('')}
+      ${legacy ? `<div class="qbox"><div class="qlabel">양식을 만들기 전에 받은 소감</div>
+        <div class="ans">${esc(legacy)}</div></div>` : ''}`
+    : `<label class="field">학생 소감</label>
+    <textarea id="rText" style="min-height:120px" placeholder="학생이 직접 쓰거나, 선생님이 대신 적을 수 있습니다.">${esc(r.text || '')}</textarea>`}
     <div style="margin-top:12px"><label class="field">교사 관찰 <span class="dim">(학생에게 보이지 않습니다)</span></label>
       <textarea id="nText" style="min-height:120px" placeholder="활동 중 보인 모습, 역할, 변화 등">${esc(n.text || '')}</textarea></div>
     <div style="margin-top:10px"><label class="field">키워드 <span class="dim">(쉼표로 구분 · 생기부 초안의 힌트)</span></label>
@@ -128,13 +249,15 @@ function openRecord(st){
 
   $('#rCancel').onclick = closeModal;
   $('#rSave').onclick = async () => {
-    const text = $('#rText').value.trim();
+    const rec = form.length
+      ? answerPayload(form, legacy, !!r.legacyText)
+      : { text: $('#rText').value.trim() };
     const nText = $('#nText').value.trim();
     const keywords = $('#nKey').value.split(',').map(x => x.trim()).filter(Boolean);
     try{
-      await setDoc(evRecRef(cur.id, st.id), { uid: st.uid || null, text, updatedAt: nowIso() }, { merge:true });
+      await setDoc(evRecRef(cur.id, st.id), { uid: st.uid || null, ...rec, updatedAt: nowIso() }, { merge:true });
       await setDoc(evNoteRef(cur.id, st.id), { text:nText, keywords, updatedAt: nowIso() }, { merge:true });
-      recs[st.id] = { ...(recs[st.id] || {}), text };
+      recs[st.id] = { ...(recs[st.id] || {}), ...rec };
       notes[st.id] = { text:nText, keywords };
       closeModal(); render(); showToast('저장했습니다 ✓');
     }catch(e){ showToast(saveErr(e)); }
@@ -142,13 +265,18 @@ function openRecord(st){
 }
 
 async function saveMyRecord(){
-  const text = $('#myText').value.trim();
+  const form = formOf(cur);
+  const prev = recs[ctx.student.id] || {};
+  const rec = form.length
+    ? answerPayload(form, legacyOf(prev, form), !!prev.legacyText)
+    : { text: $('#myText').value.trim() };
+  // 저장을 기다리는 동안 목록이 새로 그려질 수 있으니 손에 든 값을 먼저 넣어 둡니다.
+  recs[ctx.student.id] = { ...prev, ...rec };
   try{
     await setDoc(evRecRef(cur.id, ctx.student.id),
-      { uid: ctx.user.uid, text, updatedAt: nowIso() }, { merge:true });
-    recs[ctx.student.id] = { text };
+      { uid: ctx.user.uid, ...rec, updatedAt: nowIso() }, { merge:true });
     showToast('저장했습니다 ✓');
-  }catch(e){ showToast(saveErr(e)); }
+  }catch(e){ recs[ctx.student.id] = prev; showToast(saveErr(e)); }
 }
 
 // ── 화면 ────────────────────────────────────────────────────
@@ -168,12 +296,14 @@ function listHtml(){
       </div>
       ${e.description ? `<div class="small muted">${esc(e.description)}</div>` : ''}
       ${e.place ? `<div class="tiny dim" style="margin-top:4px">${esc(e.place)}</div>` : ''}
-      ${!t && e.studentInput ? '<div class="tiny" style="margin-top:7px;color:#A5B4FC">소감을 쓸 수 있어요 →</div>' : ''}
+      ${!t && e.studentInput ? `<div class="tiny" style="margin-top:7px;color:#A5B4FC">${
+        formOf(e).length ? `소감문 ${formOf(e).length}항목 쓰기 →` : '소감을 쓸 수 있어요 →'}</div>` : ''}
     </div>`;
   }).join('');
 }
 
 function detailTeacherHtml(){
+  const form = formOf(cur);
   const rows = students.filter(s => !onlyEmpty || !(recs[s.id]?.text || notes[s.id]?.text));
   const filled = students.filter(s => recs[s.id]?.text || notes[s.id]?.text).length;
   const pct = students.length ? Math.round(filled / students.length * 100) : 0;
@@ -187,6 +317,12 @@ function detailTeacherHtml(){
           <button class="btn btn-ghost btn-sm" id="bEdit">행사 수정</button>
         </div>
       </div>
+      <div class="hr" style="margin:14px 0 11px"></div>
+      ${form.length
+        ? `<div class="small muted">소감문 양식 ${form.length}항목
+            <div class="row" style="margin-top:7px;gap:6px">${form.map((f, i) =>
+              `<span class="pill pill-info">${i + 1}. ${esc(f.label)}</span>`).join('')}</div></div>`
+        : '<div class="tiny dim">소감문 양식이 없어 학생은 소감을 한 칸에 자유롭게 씁니다. [행사 수정] 에서 항목을 만들 수 있습니다.</div>'}
     </div>
     <div class="panel" style="padding:4px 4px 0">
       <table class="tbl">
@@ -203,16 +339,45 @@ function detailTeacherHtml(){
 }
 
 function detailStudentHtml(){
-  const mine = recs[ctx.student.id]?.text || '';
-  if(!cur.studentInput)
+  const r = recs[ctx.student.id] || {};
+  const form = formOf(cur), ans = r.answers || {};
+  const mine = r.text || '', legacy = legacyOf(r, form);
+
+  // 선생님만 기록하는 행사 — 읽기만
+  if(!cur.studentInput){
+    const written = form.map(f => (ans[f.id] || '').trim()
+      ? `<div class="qbox"><div class="qlabel">${esc(f.label)}</div><div class="ans">${esc(ans[f.id])}</div></div>` : '')
+      .filter(Boolean).join('');
+    const body = written || ((legacy || mine) ? `<div class="ans">${esc(legacy || mine)}</div>` : '');
     return `<div class="panel">
-      <div class="small muted" style="line-height:1.9">이 행사는 선생님이 기록하는 행사예요.${mine ? '<br>내가 쓴 소감은 아래에 있습니다.' : ''}</div>
-      ${mine ? `<div class="hr"></div><div style="white-space:pre-wrap;font-size:13.5px;line-height:1.85">${esc(mine)}</div>` : ''}
+      <div class="small muted" style="line-height:1.9">이 행사는 선생님이 기록하는 행사예요.${body ? '<br>내가 쓴 소감은 아래에 있습니다.' : ''}</div>
+      ${body ? `<div class="hr"></div>${body}` : ''}
     </div>`;
+  }
+
+  // 양식이 없는 행사 — 예전처럼 한 칸
+  if(!form.length)
+    return `<div class="panel">
+      <label class="field">내 소감</label>
+      <textarea id="myText" style="min-height:180px" placeholder="이 활동에서 무엇을 했고, 무엇을 느꼈는지 자유롭게 적어보세요. 나중에 생활기록부를 쓸 때 선생님이 참고합니다.">${esc(mine)}</textarea>
+      <div class="row" style="margin-top:12px;justify-content:flex-end">
+        <button class="btn btn-primary" id="bSaveMine">저장</button>
+      </div>
+    </div>`;
+
+  // 양식이 있는 행사 — 항목별로
   return `<div class="panel">
-    <label class="field">내 소감</label>
-    <textarea id="myText" style="min-height:180px" placeholder="이 활동에서 무엇을 했고, 무엇을 느꼈는지 자유롭게 적어보세요. 나중에 생활기록부를 쓸 때 선생님이 참고합니다.">${esc(mine)}</textarea>
-    <div class="row" style="margin-top:12px;justify-content:flex-end">
+    <div class="small muted" style="margin-bottom:17px;line-height:1.9">선생님이 만든 소감문 양식이에요.
+      항목마다 나눠서 적어주세요. 저장해 두고 나중에 이어 쓸 수 있어요.</div>
+    ${form.map((f, i) => `<div class="qbox">
+      <div class="qlabel">${i + 1}. ${esc(f.label)}</div>
+      ${f.hint ? `<div class="tiny dim" style="margin-bottom:7px">${esc(f.hint)}</div>` : ''}
+      <textarea data-ans="${esc(f.id)}" style="min-height:120px" placeholder="${esc(f.hint || '여기에 적어보세요.')}">${esc(ans[f.id] || '')}</textarea>
+    </div>`).join('')}
+    ${legacy ? `<div class="qbox"><div class="qlabel">예전에 쓴 소감</div>
+      <div class="ans">${esc(legacy)}</div>
+      <div class="tiny dim" style="margin-top:7px">양식이 생기기 전에 쓴 글이에요. 위 항목에 옮겨 적으면 선생님이 보기 더 좋습니다.</div></div>` : ''}
+    <div class="row" style="margin-top:4px;justify-content:flex-end">
       <button class="btn btn-primary" id="bSaveMine">저장</button>
     </div>
   </div>`;
