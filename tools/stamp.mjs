@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const git = args => execSync(`git ${args}`, { cwd: ROOT, encoding: 'utf8' }).trim();
+// status 는 줄 앞 두 칸(상태 표시)이 뜻을 가지므로 통째로 trim 하면 안 됩니다.
+const gitRaw = args => execSync(`git ${args}`, { cwd: ROOT, encoding: 'utf8' });
 const pad = n => String(n).padStart(2, '0');
 
 /** Date → v261208.0805 (한국 시각) */
@@ -37,7 +39,7 @@ let todo;
 if(fromGit){
   todo = pages;
 } else {
-  const changed = git('status --porcelain')
+  const changed = gitRaw('status --porcelain')
     .split('\n').map(l => l.slice(3).trim()).filter(Boolean)
     .map(p => p.replace(/^"|"$/g, ''));
   const sharedChanged = changed.some(p => p.startsWith('assets/'));
