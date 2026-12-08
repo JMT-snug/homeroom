@@ -173,6 +173,13 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;}
 .sheet table{width:100%;border-collapse:collapse;font-size:11pt;}
 .sheet th,.sheet td{border:1px solid #333;padding:3mm;text-align:center;}
 .sheet th{background:#eee;}
+.sheet .sheet-tag{display:inline-block;vertical-align:3px;margin-left:3mm;padding:0.6mm 2.2mm;border:1px solid #333;
+  border-radius:1.5mm;font-size:9.5pt;font-weight:700;letter-spacing:1px;}
+.sheet .sheet-board{width:62%;margin:0 auto;padding:2.5mm;border:1.5px dashed #666;border-radius:2mm;background:#f5f5f5;
+  text-align:center;font-size:11pt;font-weight:700;letter-spacing:5px;color:#333;}
+.sheet .sheet-board.top{margin-bottom:6mm;}
+.sheet .sheet-board.bottom{margin-top:6mm;}
+.page-break{height:0;break-after:page;page-break-after:always;}
 
 @media (max-width:640px){
   .wrap{padding:24px 14px 80px;}
