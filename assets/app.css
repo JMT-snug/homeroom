@@ -154,8 +154,16 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px;}
   opacity:0;pointer-events:none;transition:all .25s;z-index:999;box-shadow:0 10px 32px rgba(0,0,0,.5);max-width:86vw;text-align:center;}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 .modal-bg{position:fixed;inset:0;background:rgba(5,7,12,.72);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:22px;z-index:500;}
-.modal{background:var(--surface);border:1px solid var(--border2);border-radius:20px;padding:26px;max-width:520px;width:100%;max-height:88vh;overflow:auto;}
+.modal{background:var(--surface);border:1px solid var(--border2);border-radius:20px;padding:0;max-width:520px;width:100%;
+  max-height:88vh;overflow:hidden;display:flex;flex-direction:column;position:relative;}
+/* 안쪽만 스크롤합니다. 오른쪽 여백은 닫기 단추 자리라 내용이 그 아래로 지나가지 않습니다. */
+.modal-body{padding:24px 50px 24px 26px;overflow:auto;}
+.modal-x{position:absolute;top:13px;right:13px;z-index:4;width:30px;height:30px;
+  display:flex;align-items:center;justify-content:center;background:var(--surface2);border:1px solid var(--border2);
+  border-radius:9px;color:var(--muted);font-size:13px;line-height:1;cursor:pointer;transition:all .15s;}
+.modal-x:hover{background:var(--surface3);border-color:var(--glow);color:var(--text);}
 .modal-lg{max-width:760px;}
+.modal-xl{max-width:min(96vw,1180px);}
 .modal-title{font-family:'Gmarket Sans',sans-serif;font-size:19px;font-weight:700;margin-bottom:6px;}
 .modal-sub{font-size:13px;color:var(--muted);line-height:1.8;margin-bottom:18px;}
 .modal-acts{display:flex;gap:9px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap;}

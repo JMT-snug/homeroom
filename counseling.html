@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>상담 · 학급 관리 시스템</title>
-<meta name="version" content="v261209.0833">
+<meta name="version" content="v261209.0848">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 /* ── 달력 ───────────────────────────────────────────────── */
@@ -53,14 +53,22 @@
 .log{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin-bottom:10px;}
 .log-head{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:8px;}
 .log-body{font-size:13.5px;line-height:1.85;white-space:pre-wrap;}
-.who-wrap{max-height:290px;overflow:auto;border:1px solid var(--border);border-radius:11px;}
-.who-tbl{width:100%;border-collapse:collapse;font-size:13px;}
-.who-tbl th{position:sticky;top:0;background:var(--surface2);z-index:1;font-size:11px;font-weight:900;color:var(--muted);
-  letter-spacing:.5px;padding:8px 6px;border-bottom:1px solid var(--border);}
-.who-tbl td{padding:5px 6px;border-bottom:1px solid var(--border);text-align:center;}
-.who-tbl td.nm{text-align:left;}
-.who-tbl tr:last-child td{border-bottom:none;}
-.who-tbl tr.on{background:rgba(99,102,241,.12);}
+/* 학생을 가로로 늘어놓습니다 — 1행 번호, 2행 이름, 3행 학생, 4행 학부모.
+   한 줄에 다 들어가지 않으면 15명씩 끊어 표를 여러 개 쌓습니다. */
+.who-wrap{border:1px solid var(--border);border-radius:11px;padding:9px;overflow-x:auto;}
+.who-tbl{border-collapse:collapse;font-size:12.5px;table-layout:fixed;}
+.who-tbl+.who-tbl{margin-top:10px;}
+.who-tbl th.lbl{position:sticky;left:0;background:var(--surface);z-index:1;width:60px;text-align:left;white-space:nowrap;
+  font-size:11px;font-weight:900;color:var(--muted);letter-spacing:.5px;padding:4px 8px 4px 2px;
+  border-bottom:1px solid var(--border);}
+.who-tbl td{width:58px;padding:0;text-align:center;border-bottom:1px solid var(--border);border-left:1px solid var(--border);}
+.who-tbl tr:last-child th,.who-tbl tr:last-child td{border-bottom:none;}
+.who-tbl td.num{font-size:11px;color:var(--dim);padding:5px 2px;}
+.who-tbl td.nm{font-weight:700;padding:5px 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.who-tbl td.on{background:rgba(99,102,241,.14);}
+.who-tbl td.nm.on{color:var(--glow);}
+.who-tbl label.cb{display:flex;align-items:center;justify-content:center;padding:7px 0;cursor:pointer;}
+.who-tbl label.cb:hover{background:rgba(255,255,255,.04);}
 .who-tbl input{width:17px;height:17px;accent-color:var(--primary);cursor:pointer;}
 .who-sum{font-size:12.5px;color:var(--muted);margin:7px 2px 0;}
 </style>
@@ -522,15 +530,22 @@ function openLogForm(log){
   const l = log || { date:todayStr(), place:'', summary:'', detail:'', followUp:'' };
   const att = JSON.parse(JSON.stringify(attendOf(log)));
 
-  const rows = () => students.map(s => {
-    const a = att[s.id] || {};
-    return `<tr class="${a.s || a.p ? 'on' : ''}" data-row="${s.id}">
-      <td class="nm" style="width:46px">${s.number}</td>
-      <td class="nm">${esc(s.name)}</td>
-      <td style="width:62px"><input type="checkbox" data-who="s" data-sid="${s.id}" ${a.s ? 'checked' : ''}></td>
-      <td style="width:62px"><input type="checkbox" data-who="p" data-sid="${s.id}" ${a.p ? 'checked' : ''}></td>
-    </tr>`;
-  }).join('');
+  // 한 표에 15명까지. 학생이 더 많으면 표를 아래로 쌓습니다.
+  const PER = 15;
+  const chunks = [];
+  for(let i = 0; i < students.length; i += PER) chunks.push(students.slice(i, i + PER));
+
+  const onCls = s => (att[s.id]?.s || att[s.id]?.p) ? ' on' : '';
+  const cbRow = (group, who) => group.map(s => `<td class="cell${onCls(s)}" data-col="${s.id}">
+      <label class="cb"><input type="checkbox" data-who="${who}" data-sid="${s.id}" ${att[s.id]?.[who] ? 'checked' : ''}></label>
+    </td>`).join('');
+
+  const whoHtml = () => students.length ? chunks.map(group => `<table class="who-tbl">
+      <tr><th class="lbl">번호</th>${group.map(s => `<td class="num${onCls(s)}" data-col="${s.id}">${s.number}</td>`).join('')}</tr>
+      <tr><th class="lbl">이름</th>${group.map(s => `<td class="nm${onCls(s)}" data-col="${s.id}" title="${esc(s.name)}">${esc(s.name)}</td>`).join('')}</tr>
+      <tr><th class="lbl">학생</th>${cbRow(group, 's')}</tr>
+      <tr><th class="lbl">학부모</th>${cbRow(group, 'p')}</tr>
+    </table>`).join('') : '<div class="small muted" style="padding:10px">먼저 학생을 등록하세요.</div>';
 
   openModal(`
     <div class="modal-title">${edit ? '상담 기록 수정' : '상담 기록하기'}</div>
@@ -550,12 +565,7 @@ function openLogForm(log){
         <button class="btn btn-ghost btn-sm" data-all="x">모두 해제</button>
       </div>
     </div>
-    <div class="who-wrap" style="margin-top:7px">
-      <table class="who-tbl">
-        <thead><tr><th style="text-align:left">번호</th><th style="text-align:left">이름</th><th>학생</th><th>학부모</th></tr></thead>
-        <tbody id="whoBody">${rows() || '<tr><td colspan="4" class="small muted" style="padding:16px">먼저 학생을 등록하세요.</td></tr>'}</tbody>
-      </table>
-    </div>
+    <div class="who-wrap" id="whoBox" style="margin-top:7px">${whoHtml()}</div>
     <div class="who-sum" id="whoSum"></div>
 
     <div style="margin-top:12px"><label class="field">요약 한 줄</label>
@@ -569,7 +579,7 @@ function openLogForm(log){
       ${edit ? '<button class="btn btn-danger" id="lDel" style="margin-right:auto">삭제</button>' : ''}
       <button class="btn btn-ghost" id="lCancel">취소</button>
       <button class="btn btn-primary" id="lSave">저장</button>
-    </div>`, { large:true });
+    </div>`, { wide:true });
 
   const clean = () => Object.keys(att).forEach(k => { if(!att[k]?.s && !att[k]?.p) delete att[k]; });
   const sum = () => {
@@ -582,14 +592,15 @@ function openLogForm(log){
       : '<span class="dim">아직 아무도 고르지 않았습니다.</span>';
   };
   const bind = () => {
-    $$('[data-who]').forEach(c => c.onchange = () => {
+    $$('[data-who][data-sid]').forEach(c => c.onchange = () => {
       const id = c.dataset.sid;
       att[id] = { ...(att[id] || { s:false, p:false }), [c.dataset.who]: c.checked };
-      document.querySelector(`[data-row="${id}"]`).classList.toggle('on', !!(att[id].s || att[id].p));
+      const on = !!(att[id].s || att[id].p);
+      document.querySelectorAll(`[data-col="${id}"]`).forEach(td => td.classList.toggle('on', on));
       sum();
     });
   };
-  const repaintRows = () => { $('#whoBody').innerHTML = rows(); bind(); sum(); };
+  const repaintRows = () => { $('#whoBox').innerHTML = whoHtml(); bind(); sum(); };
 
   bind(); sum();
   $$('[data-all]').forEach(b => b.onclick = () => {

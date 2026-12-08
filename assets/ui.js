@@ -41,13 +41,18 @@ export function closeModal(){
   // 닫히는 순간 각 페이지가 다시 그리도록 알려 줍니다.
   document.dispatchEvent(new CustomEvent('modal:closed'));
 }
-export function openModal(innerHtml, { large = false } = {}){
-  modalRoot().innerHTML = `<div class="modal-bg" id="modalBg"><div class="modal${large?' modal-lg':''}">${innerHtml}</div></div>`;
-  const bg = document.getElementById('modalBg');
-  bg.addEventListener('click', e => { if(e.target === bg) closeModal(); });
+export function openModal(innerHtml, { large = false, wide = false } = {}){
+  const size = wide ? ' modal-xl' : large ? ' modal-lg' : '';
+  modalRoot().innerHTML = `<div class="modal-bg" id="modalBg"><div class="modal${size}">
+    <button class="modal-x" id="modalX" title="닫기" aria-label="닫기">✕</button>
+    <div class="modal-body">${innerHtml}</div></div></div>`;
+  // 바깥을 눌러도 닫지 않습니다. 잘못 눌러서 쓰던 글이 날아가지 않도록, 닫기는 ✕ 로만 합니다.
+  document.getElementById('modalX').addEventListener('click', closeModal);
 }
 export function confirmBox({ title, message = '', okLabel = '확인', danger = false }){
   return new Promise(resolve => {
+    // ✕ 로 닫으면 '취소' 와 같게 봅니다 (답을 기다리던 쪽이 멈춰 있지 않도록).
+    document.addEventListener('modal:closed', () => resolve(false), { once:true });
     openModal(`
       <div class="modal-title">${esc(title)}</div>
       <div class="modal-sub">${message}</div>
