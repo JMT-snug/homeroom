@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>학교 행사 · 학급 관리 시스템</title>
-<meta name="version" content="v261209.1415">
+<meta name="version" content="v261209.1426">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .ev{display:block;text-decoration:none;color:inherit;background:var(--surface);border:1px solid var(--border);
@@ -37,7 +37,7 @@ import { boot, doSignOut } from './assets/auth.js';
 import { getDoc, getDocs, setDoc, deleteDoc, onSnapshot, eventsCol, eventRef,
          evRecCol, evRecRef, evNoteCol, evNoteRef, loadStudents, nowIso, saveErr } from './assets/db.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, openModal, closeModal, confirmBox,
-         loadingHtml, todayStr, fmtDateFull, $, $$, on } from './assets/ui.js';
+         loadingHtml, todayStr, fmtDateFull, fmtRange, dotDate, $, $$, on } from './assets/ui.js';
 
 const AREAS = ['자율','진로','일반'];
 // 저장된 값은 그대로 '일반' 입니다. 화면에만 '학급 이벤트' 로 보여 줍니다.
@@ -125,7 +125,7 @@ function renderFdraft(){
 }
 
 function openEventForm(ev){
-  const e = ev || { title:'', area:'자율', date:todayStr(), place:'', description:'', studentInput:true, form:[] };
+  const e = ev || { title:'', area:'자율', date:todayStr(), dateEnd:'', place:'', description:'', studentInput:true, form:[] };
   fdraft = formOf(e).map(f => ({ ...f }));
   openModal(`
     <div class="modal-title">${ev ? '행사 수정' : '새 행사 만들기'}</div>
@@ -137,8 +137,10 @@ function openEventForm(ev){
     </div>
     <div class="field-row" style="margin-top:10px">
       <div><label class="field">날짜</label><input type="date" id="eD" value="${e.date}"></div>
+      <div><label class="field">끝난 날 (여러 날이면)</label><input type="date" id="eD2" value="${e.dateEnd || ''}"></div>
       <div><label class="field">장소 (선택)</label><input type="text" id="eP" value="${esc(e.place || '')}"></div>
     </div>
+    <div class="tiny dim" style="margin-top:6px">생기부 초안에는 <b id="eWhen"></b> 처럼 들어갑니다.</div>
     <div style="margin-top:10px"><label class="field">설명 (선택)</label>
       <textarea id="eDesc" style="min-height:80px" placeholder="어떤 활동이었는지 적어두면 생기부 초안에 함께 들어갑니다.">${esc(e.description || '')}</textarea></div>
     <label class="check${e.studentInput ? ' on' : ''}" id="eSiL" style="margin-top:12px">
@@ -171,6 +173,15 @@ function openEventForm(ev){
     fdraft = PRESET_FORM.map(f => ({ id:newFid(), ...f }));
     renderFdraft();
   };
+  // 생기부에 어떻게 들어갈지 적으면서 바로 보여 줍니다.
+  const paintWhen = () => {
+    const el = $('#eWhen'); if(!el) return;
+    const d1 = $('#eD').value, d2 = $('#eD2').value;
+    el.textContent = `${$('#eT').value.trim() || '행사 이름'}(${dotDate(d1, d2 > d1 ? d2 : '')})`;
+  };
+  ['#eT', '#eD', '#eD2'].forEach(sel => $(sel).addEventListener('input', paintWhen));
+  paintWhen();
+
   $('#eSi').addEventListener('change', ee => $('#eSiL').classList.toggle('on', ee.target.checked));
   $('#eCancel').onclick = closeModal;
   if($('#eDel')) $('#eDel').onclick = async () => {
@@ -186,12 +197,16 @@ function openEventForm(ev){
   $('#eSave').onclick = async () => {
     readFdraft();
     const form = fdraft.filter(f => f.label).map(f => ({ id:f.id, label:f.label, hint:f.hint || '' }));
+    const d1 = $('#eD').value, d2 = $('#eD2').value;
     const data = {
-      title: $('#eT').value.trim(), area: $('#eA').value, date: $('#eD').value,
+      title: $('#eT').value.trim(), area: $('#eA').value, date: d1,
+      // 끝난 날은 시작일보다 뒤일 때만 의미가 있습니다. 아니면 비워 둡니다.
+      dateEnd: d2 && d1 && d2 > d1 ? d2 : '',
       place: $('#eP').value.trim(), description: $('#eDesc').value.trim(),
       studentInput: $('#eSi').checked, form, updatedAt: nowIso(),
     };
     if(!data.title){ showToast('행사 이름을 적어주세요.'); return; }
+    if(d2 && d1 && d2 < d1){ showToast('끝난 날이 시작한 날보다 앞섭니다. 다시 봐주세요.'); return; }
     if(fdraft.length !== form.length){ showToast('이름이 빈 양식 항목은 저장하지 않습니다.'); }
     try{
       const id = ev?.id || `ev_${Date.now()}`;
@@ -227,7 +242,7 @@ function openRecord(st){
   const legacy = legacyOf(r, form);
   openModal(`
     <div class="modal-title">${st.number}번 ${esc(st.name)}</div>
-    <div class="modal-sub">${esc(cur.title)} · ${fmtDateFull(cur.date)}</div>
+    <div class="modal-sub">${esc(cur.title)} · ${fmtRange(cur.date, cur.dateEnd)}</div>
     ${form.length ? `
       <label class="field">학생 소감 <span class="dim">(양식 ${form.length}항목 · 선생님이 대신 적어도 됩니다)</span></label>
       ${form.map((f, i) => `<div class="qbox">
@@ -292,7 +307,7 @@ function listHtml(){
         <span class="pill area-${e.area}">${areaLabel(e.area)}</span>
         <span class="ev-title">${esc(e.title)}</span>
         <div class="grow"></div>
-        <span class="small dim">${e.date ? fmtDateFull(e.date) : ''}</span>
+        <span class="small dim">${e.date ? fmtRange(e.date, e.dateEnd) : ''}</span>
       </div>
       ${e.description ? `<div class="small muted">${esc(e.description)}</div>` : ''}
       ${e.place ? `<div class="tiny dim" style="margin-top:4px">${esc(e.place)}</div>` : ''}
@@ -396,7 +411,7 @@ function render(){
           <div class="page-title" style="margin-bottom:3px">${esc(title)}</div>
           <div class="small muted">${view === 'list'
             ? '행사마다 학생 소감과 관찰을 모아 둡니다. 자율 · 진로 행사는 생기부 자료로 이어집니다.'
-            : `<span class="pill area-${cur.area}">${areaLabel(cur.area)}</span> ${cur.date ? fmtDateFull(cur.date) : ''}${cur.place ? ' · ' + esc(cur.place) : ''}`}</div>
+            : `<span class="pill area-${cur.area}">${areaLabel(cur.area)}</span> ${cur.date ? fmtRange(cur.date, cur.dateEnd) : ''}${cur.place ? ' · ' + esc(cur.place) : ''}`}</div>
           ${view === 'detail' && cur.description ? `<div class="small muted" style="margin-top:6px">${esc(cur.description)}</div>` : ''}
         </div>
         <div class="row">

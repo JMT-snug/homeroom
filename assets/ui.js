@@ -144,6 +144,29 @@ export function fmtDateFull(ds){
   const [y,m,d] = ds.split('-').map(Number);
   return `${y}년 ${m}월 ${d}일 (${DOW[new Date(y, m-1, d).getDay()]})`;
 }
+/**
+ * 생기부 본문에 쓰는 날짜 표기.
+ *   하루          2026.12.13
+ *   같은 달 며칠   2016.11.12.-13.
+ *   달이 바뀌면    2026.11.30.-12.02.
+ *   해가 바뀌면    2025.12.30.-2026.01.02.
+ */
+export function dotDate(a, b){
+  if(!a) return '';
+  const [y1,m1,d1] = a.split('-');
+  if(!b || b === a) return `${y1}.${m1}.${d1}`;
+  const [y2,m2,d2] = b.split('-');
+  if(y1 !== y2)  return `${y1}.${m1}.${d1}.-${y2}.${m2}.${d2}.`;
+  if(m1 !== m2)  return `${y1}.${m1}.${d1}.-${m2}.${d2}.`;
+  return `${y1}.${m1}.${d1}.-${d2}.`;
+}
+
+/** 화면에 보여 주는 기간. 하루면 그냥 그 날짜입니다. */
+export function fmtRange(a, b){
+  if(!a) return '';
+  return !b || b === a ? fmtDateFull(a) : `${fmtDateFull(a)} ~ ${fmtDate(b)}`;
+}
+
 export function fmtWhen(iso){
   if(!iso) return '';
   const d = new Date(iso);
