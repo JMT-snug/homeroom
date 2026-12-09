@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>생기부 자료 · 학급 관리 시스템</title>
-<meta name="version" content="v261209.1517">
+<meta name="version" content="v261210.0809">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .layout{display:grid;grid-template-columns:212px 1fr;gap:18px;align-items:start;}
@@ -48,10 +48,14 @@ import { downloadCsv, downloadXlsx } from './assets/export.js';
 import { generateDraft, draftModel } from './assets/ai.js';
 import { AI_READY } from './assets/config.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, confirmBox, copyText,
-         loadingHtml, fmtDateFull, dotDate, $, $$, on } from './assets/ui.js';
+         loadingHtml, fmtDateFull, dotDate, byteLen, $, $$, on } from './assets/ui.js';
 
 const TABS = ['자율','진로','종합'];
-const DEFAULT_CHARS = { '자율':500, '진로':700, '종합':500 };
+// NEIS 가 바이트로 세기 때문에 분량도 바이트로 둡니다. (한글 500자 ≒ 1500바이트)
+const DEFAULT_BYTES = { '자율':1500, '진로':2100, '종합':1500 };
+const MIN_BYTES = 300, MAX_BYTES = 4500;
+const askBytes = (sel, area) =>
+  Math.max(MIN_BYTES, Math.min(MAX_BYTES, parseInt($(sel).value, 10) || DEFAULT_BYTES[area]));
 const TONES = ['담백한 관찰 기록체','구체적 사례 중심','성장과 변화 중심'];
 
 let ctx = null, students = [], events = [];
@@ -121,13 +125,13 @@ async function selectStudent(sid){
 async function makeDraft(){
   const items = chosen();
   if(!items.length){ showToast('쓸 자료가 없습니다. 먼저 행사 기록이나 상담 기록을 남겨주세요.'); return; }
-  const chars = Math.max(100, Math.min(1500, parseInt($('#dChars').value, 10) || DEFAULT_CHARS[tab]));
+  const bytes = askBytes('#dChars', tab);
   const tone = $('#dTone').value;
   const area = tab;
   drafting = true; render();
   try{
     const text = await generateDraft({
-      area, chars, tone, number: cur.number,
+      area, bytes, chars: Math.round(bytes / 3), tone, number: cur.number,
       items: items.map(i => ({
         kind: i.kind, title: i.title, date: i.date, desc: i.desc, label: i.label || '',
         student: i.student, teacher: i.teacher, keywords: i.keywords,
@@ -149,7 +153,8 @@ async function saveDraftOf(sid, area, text, srcTitles){
   try{ const d = await getDoc(draftRef(sid)); prev = d.exists() ? (d.data()[area]?.text || '') : ''; }
   catch(e){ console.warn(e); }
   await setDoc(draftRef(sid),
-    { [area]: { text, chars:text.length, updatedAt:nowIso(), prev, sources:srcTitles } }, { merge:true });
+    { [area]: { text, chars:text.length, bytes:byteLen(text), updatedAt:nowIso(), prev, sources:srcTitles } },
+    { merge:true });
   return prev;
 }
 
@@ -158,10 +163,10 @@ async function saveDraft(){
   const prev = draft[tab]?.text || '';
   try{
     await setDoc(draftRef(cur.id), {
-      [tab]: { text, chars:text.length, updatedAt:nowIso(), prev,
+      [tab]: { text, chars:text.length, bytes:byteLen(text), updatedAt:nowIso(), prev,
                sources: chosen().map(s => s.title) },
     }, { merge:true });
-    draft[tab] = { text, prev };
+    draft[tab] = { text, prev, bytes: byteLen(text) };
     showToast('저장했습니다 ✓');
   }catch(e){ showToast(saveErr(e)); }
 }
@@ -203,8 +208,8 @@ function bulkHtml(){
       <div style="width:110px"><label class="field">영역</label>
         <select id="bArea" ${bulkRun ? 'disabled' : ''}>${TABS.map(t =>
           `<option${t === bulkArea ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div style="width:110px"><label class="field">분량(자)</label>
-        <input type="number" id="bChars" value="${DEFAULT_CHARS[bulkArea]}" min="100" max="1500" step="50" ${bulkRun ? 'disabled' : ''}></div>
+      <div style="width:120px"><label class="field">분량(byte)</label>
+        <input type="number" id="bChars" value="${DEFAULT_BYTES[bulkArea]}" min="${MIN_BYTES}" max="${MAX_BYTES}" step="100" ${bulkRun ? 'disabled' : ''}></div>
       <div style="width:190px"><label class="field">문체</label>
         <select id="bTone" ${bulkRun ? 'disabled' : ''}>${TONES.map(t => `<option>${t}</option>`).join('')}</select></div>
       <div class="grow"></div>
@@ -238,7 +243,7 @@ async function runBulk(){
   if(!list.length) return;
   if(!AI_READY){ showToast('config.js 의 AI_ENDPOINT 가 비어 있습니다.'); return; }
   bulkArea = $('#bArea').value;
-  const chars = Math.max(100, Math.min(1500, parseInt($('#bChars').value, 10) || DEFAULT_CHARS[bulkArea]));
+  const bytes = askBytes('#bChars', bulkArea);
   const tone = $('#bTone').value;
   bulkCommon = $('#bCommon').checked;
 
@@ -261,7 +266,7 @@ async function runBulk(){
         bulkLog.skip++;
       }else{
         const text = await generateDraft({
-          area: bulkArea, chars, tone, number: s.number,
+          area: bulkArea, bytes, chars: Math.round(bytes / 3), tone, number: s.number,
           items: items.map(x => ({ kind:x.kind, title:x.title, date:x.date, desc:x.desc, label:x.label || '',
                                    student:x.student, teacher:x.teacher, keywords:x.keywords })),
         });
@@ -306,18 +311,21 @@ function bindBulk(){
   on('#bStop', 'click', () => { bulkStop = true; showToast('지금 만들고 있는 학생까지만 하고 멈춥니다.'); });
   on('#bArea', 'change', e => {
     bulkArea = e.target.value;
-    const c = $('#bChars'); if(c) c.value = DEFAULT_CHARS[bulkArea];
+    const c = $('#bChars'); if(c) c.value = DEFAULT_BYTES[bulkArea];
   });
   on('#bCommon', 'change', e => { bulkCommon = e.target.checked; });
 }
 
 function updateCount(){
   const ta = $('#dText'), el = $('#dCount');
-  if(ta && el){
-    const n = ta.value.length;
-    el.textContent = `${n}자 (공백 포함) · 권장 ${$('#dChars').value}자 안팎`;
-    el.style.color = n > Number($('#dChars').value) * 1.25 ? 'var(--warn)' : 'var(--muted)';
-  }
+  if(!ta || !el) return;
+  const n = byteLen(ta.value);
+  const goal = Number($('#dChars').value) || DEFAULT_BYTES[tab];
+  const left = goal - n;
+  el.textContent = `${n.toLocaleString()} byte / ${goal.toLocaleString()} byte`
+    + (left >= 0 ? ` · ${left.toLocaleString()} byte 남음` : ` · ${(-left).toLocaleString()} byte 넘침`)
+    + `  (한글 3 · 영문·숫자·공백 1)`;
+  el.style.color = left < 0 ? 'var(--warn)' : 'var(--muted)';
 }
 
 // ── 내려받기 (csv · xlsx) ───────────────────────────────────
@@ -336,14 +344,14 @@ async function draftRows(){
   try{ (await getDocs(draftsCol())).docs.forEach(d => { saved[d.id] = d.data(); }); }
   catch(e){ showToast(saveErr(e)); return null; }
 
-  const rows = [['번호', '이름', ...TABS.flatMap(t => [t, `${t} 글자수`]), '마지막 수정']];
+  const rows = [['번호', '이름', ...TABS.flatMap(t => [t, `${t} 바이트`]), '마지막 수정']];
   let filled = 0;
   for(const s of who){
     const d = saved[s.id] || {};
     const cells = TABS.flatMap(t => {
       const txt = (d[t]?.text || '').trim();
       if(txt) filled++;
-      return [txt, txt.length];
+      return [txt, byteLen(txt)];        // NEIS 와 같은 바이트 수
     });
     const last = TABS.map(t => d[t]?.updatedAt).filter(Boolean).sort().pop();
     rows.push([s.number, s.name, ...cells, whenText(last)]);
@@ -358,7 +366,7 @@ async function exportDrafts(kind){
   const now = new Date();
   const name = `생기부초안_${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}`;
   if(kind === 'csv') downloadCsv(`${name}.csv`, got.rows);
-  // 글 칸은 넓게, 번호·글자수 칸은 좁게 잡아 둡니다.
+  // 글 칸은 넓게, 번호·바이트 칸은 좁게 잡아 둡니다.
   else downloadXlsx(`${name}.xlsx`, got.rows,
     { sheet:'생기부 초안', widths:[6, 10, 64, 9, 64, 9, 64, 9, 17] });
   showToast(`${kind === 'csv' ? 'CSV' : '엑셀 파일'} 로 ${got.count}명 분을 내려받았습니다 ✓`);
@@ -400,8 +408,8 @@ function rightHtml(){
     <div class="section-title">초안</div>
     <div class="panel">
       <div class="row" style="margin-bottom:12px">
-        <div style="width:120px"><label class="field">분량(자)</label>
-          <input type="number" id="dChars" value="${d.chars || DEFAULT_CHARS[tab]}" min="100" max="1500" step="50"></div>
+        <div style="width:130px"><label class="field">분량(byte)</label>
+          <input type="number" id="dChars" value="${d.bytes || DEFAULT_BYTES[tab]}" min="${MIN_BYTES}" max="${MAX_BYTES}" step="100"></div>
         <div style="width:200px"><label class="field">문체</label>
           <select id="dTone">${TONES.map(t => `<option>${t}</option>`).join('')}</select></div>
         <button class="btn btn-primary" id="bGen" style="margin-top:18px" ${drafting ? 'disabled' : ''}>
@@ -420,6 +428,7 @@ function rightHtml(){
       <div class="tiny dim" style="margin-top:10px;line-height:1.8">
         초안은 그대로 쓰라고 만든 글이 아닙니다. 사실과 다른 문장이 섞일 수 있으니 반드시 읽고 고쳐주세요.
         학생 이름과 이메일은 AI 에게 보내지 않고 번호만 보냅니다.
+        분량은 NEIS 와 같은 방식으로 셉니다 — 한글 한 글자 3바이트, 영문·숫자·띄어쓰기 1바이트.
       </div>
     </div>`;
 }

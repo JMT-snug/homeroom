@@ -145,6 +145,7 @@ function hasCommon(items) {
 function buildPrompt(b) {
   var area = b.area || '종합';
   var chars = b.chars || 500;
+  var bytes = b.bytes || 0;          // NEIS 기준 바이트 (한글 3, 영문·숫자·공백 1)
   var tone = b.tone || '담백한 관찰 기록체';
 
   var lines = [];
@@ -153,7 +154,11 @@ function buildPrompt(b) {
   lines.push('');
   lines.push('[작성 지침]');
   lines.push('- ' + areaGuide(area));
-  lines.push('- 분량: 공백 포함 ' + chars + '자 내외. 한 문단으로 이어 쓰되 너무 길면 두 문단까지 허용합니다.');
+  lines.push(bytes
+    ? '- 분량: 공백 포함 ' + bytes + '바이트(= 한글 약 ' + chars + '자) 안쪽으로 씁니다. '
+      + 'NEIS 는 한글 한 글자를 3바이트, 영문·숫자·띄어쓰기를 1바이트로 셉니다. 넘기면 잘리므로 조금 모자라게 씁니다. '
+      + '한 문단으로 이어 쓰되 너무 길면 두 문단까지 허용합니다.'
+    : '- 분량: 공백 포함 ' + chars + '자 내외. 한 문단으로 이어 쓰되 너무 길면 두 문단까지 허용합니다.');
   lines.push('- 문체: ' + tone + '. 문장은 "~함", "~음", "~됨" 같은 개조식 종결로 끝맺습니다.');
   lines.push('- 학생 이름, 번호, 학교명은 본문에 쓰지 않습니다. 주어는 생략합니다.');
   lines.push('- 행사를 가리킬 때는 자료에 적힌 이름과 괄호 안 날짜를 한 글자도 바꾸지 말고 그대로 옮겨 적습니다. '
