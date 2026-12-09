@@ -83,7 +83,8 @@ function doPost(e) {
     if (!items.length) return json({ ok: false, error: '보낼 자료가 없습니다.' });
 
     var began = Date.now();
-    var out = generate(key, props, buildPrompt(body));
+    // 학급 공통 자료만 있는 글은 서로 닮기 쉬우므로 조금 더 자유롭게 씁니다.
+    var out = generate(key, props, buildPrompt(body), body.vary ? 0.95 : 0.7);
     return json({ ok: true, text: out.text, model: out.model, ms: Date.now() - began });
   } catch (err) {
     return json({ ok: false, error: String(err) });
@@ -124,6 +125,19 @@ function lookupDirectory(q) {
 }
 
 /** 생기부 영역별 작성 지침 */
+/**
+ * 개인 기록이 없어 '학급 공통' 자료만 있는 학생들의 글이 서로 똑같아지지 않도록,
+ * 글의 짜임을 돌려 가며 씁니다. 사실을 바꾸는 것이 아니라 순서와 표현만 달리합니다.
+ */
+var SHAPES = [
+  '활동의 목적을 먼저 밝히고, 이어서 무엇을 했는지 적고, 참여한 사실로 맺습니다.',
+  '언제 어떤 활동에 참여했는지를 앞에 두고, 그 활동에서 다룬 내용을 뒤에 풀어 씁니다.',
+  '활동 내용을 중심에 두고, 그 활동이 학급에서 어떤 자리였는지로 맺습니다.',
+  '활동이 진행된 차례대로 적고, 마지막에 참여한 사실을 덧붙입니다.',
+  '활동에서 다룬 주제를 앞세우고, 참여한 사실은 문장 안에 자연스럽게 넣습니다.',
+  '행사의 성격을 한 문장으로 소개한 뒤, 활동 내용과 참여 사실을 이어 붙입니다.',
+];
+
 function areaGuide(area) {
   if (area === '자율') {
     return '자율·자치 활동 특기사항입니다. 학급 안에서 맡은 역할, 공동체에 기여한 모습, 스스로 정하고 실천한 점이 드러나게 씁니다.';
@@ -167,6 +181,13 @@ function buildPrompt(b) {
   lines.push('- 자료에 없는 사실, 수상 실적, 수치는 절대 지어내지 않습니다.');
   lines.push('- 추측성 평가("~일 것으로 보임")나 과장된 수식어는 쓰지 않습니다.');
   lines.push('- 구체적인 행동과 그 결과를 함께 적어 관찰 가능한 사실 중심으로 씁니다.');
+  if (b.vary) {
+    var shape = SHAPES[(Number(b.variant) || 0) % SHAPES.length];
+    lines.push('- 이 학생은 개인 기록이 없어 반 전체가 함께한 활동만 자료로 있습니다. '
+      + '같은 활동을 쓰는 다른 학생의 글과 문장이 똑같아지지 않도록 이렇게 씁니다 — ' + shape);
+    lines.push('- 같은 뜻이라도 낱말을 달리 고르고(참여함 · 함께함 · 활동에 임함 등), 문장 수와 길이도 바꿔 봅니다. '
+      + '다만 자료에 없는 역할·태도·변화를 지어내서는 안 됩니다. 사실은 그대로 두고 쓰는 방식만 달리합니다.');
+  }
   if (hasCommon(b.items))
     lines.push('- "학급 공통" 으로 표시한 자료는 반 전체가 함께한 활동이고 이 학생 개인 기록은 없습니다. '
       + '활동에 참여한 사실과 활동 내용까지만 쓰고, 그 학생이 맡은 역할·태도·변화는 지어내지 않습니다.');
@@ -297,7 +318,7 @@ function modelReport(key, props, force) {
 }
 
 /** 후보를 앞에서부터 시도해 초안을 받아 옵니다. */
-function generate(key, props, prompt) {
+function generate(key, props, prompt, temp) {
   var c = modelCandidates(key, props, false);
   if (!c.list.length)
     throw new Error(c.error || '쓸 수 있는 Gemini 모델을 찾지 못했습니다. GEMINI_KEY 와 MODEL_PREFS 를 확인하세요.');
@@ -306,7 +327,7 @@ function generate(key, props, prompt) {
   for (var i = 0; i < c.list.length && i < MODEL_TRIES; i++) {
     // 한 번 더 시도하다 브라우저가 기다리다 지치는 일이 없도록 시간을 봅니다.
     if (i && Date.now() - started > MODEL_BUDGET_MS) { last += ' (시간이 모자라 더 시도하지 않았습니다)'; break; }
-    var r = callGemini(key, c.list[i], prompt, false);
+    var r = callGemini(key, c.list[i], prompt, false, temp);
     if (r.ok) return { text: r.text, model: c.list[i] };
     tried.push(c.list[i]);
     last = r.error;
@@ -323,13 +344,13 @@ function generate(key, props, prompt) {
  * 출력 한도를 생각으로 다 써 버리고 빈 답을 주는 일이 있습니다. 그래서 꺼서 보내고,
  * 끌 수 없다는 모델(400)이면 그 모델에 한해 다시 그냥 보냅니다.
  */
-function callGemini(key, model, prompt, noThinking) {
+function callGemini(key, model, prompt, noThinking, temp) {
   var cache = CacheService.getScriptCache();
   var memo = 'nothink_' + model;
   // 전에 이 모델이 '생각 끄기' 를 거절했다면 처음부터 빼고 보냅니다.
   if (!noThinking && cache.get(memo)) noThinking = true;
 
-  var cfg = { temperature: 0.7, maxOutputTokens: 8192 };
+  var cfg = { temperature: temp || 0.7, maxOutputTokens: 8192 };
   if (!noThinking) cfg.thinkingConfig = { thinkingBudget: 0 };
 
   var res = UrlFetchApp.fetch(API_BASE + model + ':generateContent', {
@@ -351,7 +372,7 @@ function callGemini(key, model, prompt, noThinking) {
   // 때가 많으므로, 400 이면 일단 그 옵션을 빼고 그 모델로 한 번 더 해 봅니다.
   if (code === 400 && !noThinking) {
     cache.put(memo, '1', NOTHINK_SEC);
-    return callGemini(key, model, prompt, true);
+    return callGemini(key, model, prompt, true, temp);
   }
 
   if (code !== 200) {
