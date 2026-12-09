@@ -154,7 +154,10 @@ function buildPrompt(b) {
   lines.push('- ' + areaGuide(area));
   lines.push('- 분량: 공백 포함 ' + chars + '자 내외. 한 문단으로 이어 쓰되 너무 길면 두 문단까지 허용합니다.');
   lines.push('- 문체: ' + tone + '. 문장은 "~함", "~음", "~됨" 같은 개조식 종결로 끝맺습니다.');
-  lines.push('- 학생 이름, 번호, 학교명, 날짜는 본문에 쓰지 않습니다. 주어는 생략합니다.');
+  lines.push('- 학생 이름, 번호, 학교명은 본문에 쓰지 않습니다. 주어는 생략합니다.');
+  lines.push('- 행사를 가리킬 때는 자료에 적힌 이름과 괄호 안 날짜를 한 글자도 바꾸지 말고 그대로 옮겨 적습니다. '
+    + '예: 문화체험(2026.12.13), 체험학습(2016.11.12.-13.) 처럼 씁니다.');
+  lines.push('- 그 괄호 표기 말고는 날짜를 따로 쓰지 않습니다. 날짜를 다른 형식으로 바꾸지도 않습니다.');
   lines.push('- 자료에 없는 사실, 수상 실적, 수치는 절대 지어내지 않습니다.');
   lines.push('- 추측성 평가("~일 것으로 보임")나 과장된 수식어는 쓰지 않습니다.');
   lines.push('- 구체적인 행동과 그 결과를 함께 적어 관찰 가능한 사실 중심으로 씁니다.');
@@ -167,7 +170,8 @@ function buildPrompt(b) {
 
   (b.items || []).forEach(function (it, i) {
     lines.push('');
-    lines.push((i + 1) + '. [' + (it.kind || '') + '] ' + (it.title || '') + (it.date ? ' (' + it.date + ')' : '')
+    // label 은 본문에 그대로 쓸 표기입니다 (행사명(날짜)). 상담처럼 표기가 없으면 제목만 씁니다.
+    lines.push((i + 1) + '. [' + (it.kind || '') + '] ' + (it.label || ((it.title || '') + (it.date ? ' (' + it.date + ')' : '')))
       + (personal(it) ? '' : ' — 학급 공통 (이 학생 개인 기록 없음)'));
     if (it.desc) lines.push('   활동 설명: ' + it.desc);
     if (it.student) lines.push('   학생 소감: ' + it.student);

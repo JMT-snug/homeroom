@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>생기부 자료 · 학급 관리 시스템</title>
-<meta name="version" content="v261209.1415">
+<meta name="version" content="v261209.1426">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .layout{display:grid;grid-template-columns:212px 1fr;gap:18px;align-items:start;}
@@ -47,7 +47,7 @@ import { getDoc, getDocs, setDoc, query, where, eventsCol, evRecRef, evNoteRef,
 import { generateDraft, draftModel } from './assets/ai.js';
 import { AI_READY } from './assets/config.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, confirmBox, copyText,
-         loadingHtml, fmtDateFull, $, $$, on } from './assets/ui.js';
+         loadingHtml, fmtDateFull, dotDate, $, $$, on } from './assets/ui.js';
 
 const TABS = ['자율','진로','종합'];
 const DEFAULT_CHARS = { '자율':500, '진로':700, '종합':500 };
@@ -77,6 +77,8 @@ async function gather(sid){
     if(!text && !kw.length && !desc) continue;
     items.push({
       key: `ev_${ev.id}`, kind: ev.area, title: ev.title, date: ev.date, desc,
+      // 초안 본문에 그대로 들어갈 표기 — 문화체험(2026.12.13)
+      label: `${ev.title}(${dotDate(ev.date, ev.dateEnd)})`,
       student: r?.text || '', teacher: n?.text || '', keywords: kw,
       common: !text && !kw.length,          // 개인 기록 없이 행사 설명만 있는 자료
       text,
@@ -125,7 +127,7 @@ async function makeDraft(){
     const text = await generateDraft({
       area, chars, tone, number: cur.number,
       items: items.map(i => ({
-        kind: i.kind, title: i.title, date: i.date, desc: i.desc,
+        kind: i.kind, title: i.title, date: i.date, desc: i.desc, label: i.label || '',
         student: i.student, teacher: i.teacher, keywords: i.keywords,
       })),
     });
@@ -256,7 +258,7 @@ async function runBulk(){
       }else{
         const text = await generateDraft({
           area: bulkArea, chars, tone, number: s.number,
-          items: items.map(x => ({ kind:x.kind, title:x.title, date:x.date, desc:x.desc,
+          items: items.map(x => ({ kind:x.kind, title:x.title, date:x.date, desc:x.desc, label:x.label || '',
                                    student:x.student, teacher:x.teacher, keywords:x.keywords })),
         });
         await saveDraftOf(s.id, bulkArea, text, items.map(x => x.title));
@@ -310,7 +312,7 @@ function srcHtml(s){
     <div class="src-head">
       <label class="check btn-sm" style="padding:4px 9px"><input type="checkbox" data-src="${s.key}" ${off ? '' : 'checked'}> 포함</label>
       <span class="pill ${s.kind === '상담' ? 'pill-warn' : 'pill-info'}">${s.kind}</span>
-      <b style="font-size:13.5px">${esc(s.title)}</b>
+      <b style="font-size:13.5px">${esc(s.label || s.title)}</b>
       ${s.common ? '<span class="pill">학급 공통</span>' : ''}
       <div class="grow"></div>
       <span class="tiny dim">${s.date ? fmtDateFull(s.date) : ''}</span>
