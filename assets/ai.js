@@ -60,9 +60,10 @@ async function callScript(payload){
  *   number 학생 번호 (이름·이메일은 보내지 않습니다)
  *   items  [{ kind, title, date, text }]
  */
-export async function generateDraft({ area, number, chars = 500, bytes = 0, tone = '담백한 관찰 기록체', items = [] }){
+export async function generateDraft({ area, number, chars = 500, bytes = 0, tone = '담백한 관찰 기록체',
+                                      items = [], vary = false, variant = 0 }){
   if(!items.length) throw new Error('초안에 쓸 자료가 없습니다. 먼저 행사 기록이나 상담 기록을 남겨주세요.');
-  const data = await callScript({ area, number, chars, bytes, tone, items });
+  const data = await callScript({ area, number, chars, bytes, tone, items, vary, variant });
   lastModel = data.model || '';
   return String(data.text || '').trim();
 }

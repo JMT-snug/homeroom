@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>생기부 자료 · 학급 관리 시스템</title>
-<meta name="version" content="v261210.0809">
+<meta name="version" content="v261210.0841">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .layout{display:grid;grid-template-columns:212px 1fr;gap:18px;align-items:start;}
@@ -132,6 +132,8 @@ async function makeDraft(){
   try{
     const text = await generateDraft({
       area, bytes, chars: Math.round(bytes / 3), tone, number: cur.number,
+      // 개인 기록 없이 학급 공통 자료만 있으면 학생마다 문장 짜임을 달리합니다.
+      vary: items.every(i => i.common), variant: cur.number,
       items: items.map(i => ({
         kind: i.kind, title: i.title, date: i.date, desc: i.desc, label: i.label || '',
         student: i.student, teacher: i.teacher, keywords: i.keywords,
@@ -188,6 +190,7 @@ function bulkProgHtml(){
     ? `<b style="color:var(--text)">${bulkLog.done}/${bulkLog.total}</b> · ${esc(bulkLog.now || '')}${bulkLog.waiting ? '' : ' 만드는 중...'}`
     : `끝났습니다 — 만든 초안 <b style="color:var(--ok)">${bulkLog.ok}명</b>`
       + (bulkLog.skip ? ` · 자료가 없어 건너뜀 <b>${bulkLog.skip}명</b>` : '')
+      + (bulkLog.again ? ` · 앞사람과 닮아 다시 쓴 글 <b>${bulkLog.again}개</b>` : '')
       + (bulkLog.fail ? ` · 실패 <b style="color:var(--warn)">${bulkLog.fail}명</b>` : '');
   return `<div class="bulk-bar"><i style="width:${pct}%"></i></div>${body}`
     + (bulkLog.errs.length
@@ -220,6 +223,9 @@ function bulkHtml(){
     <label class="check" style="margin-top:11px;font-size:12.5px">
       <input type="checkbox" id="bCommon" ${bulkCommon ? 'checked' : ''} ${bulkRun ? 'disabled' : ''}>
       소감이 없는 학생도 행사 설명으로 반영하기</label>
+    <div class="tiny dim" style="margin-top:6px;line-height:1.75">
+      개인 기록 없이 행사 설명만 들어가는 학생은 글이 서로 똑같아지지 않도록
+      문장 짜임과 낱말을 바꿔 가며 씁니다. 없는 사실을 보태지는 않으니, 내용은 비슷합니다.</div>
     <div class="bulk-prog" id="bulkProg">${bulkProgHtml()}</div>
   </div>`;
 }
@@ -249,7 +255,8 @@ async function runBulk(){
 
   bulkRun = true; bulkStop = false;
   quotaWait = 900;
-  bulkLog = { total:list.length, done:0, ok:0, skip:0, fail:0, now:'', errs:[] };
+  bulkLog = { total:list.length, done:0, ok:0, skip:0, fail:0, again:0, now:'', errs:[] };
+  const made = [];           // 이번에 쓴 글들 — 서로 닮았는지 보려고 들고 있습니다
   paintPick();
 
   for(let i = 0; i < list.length; i++){
@@ -265,11 +272,24 @@ async function runBulk(){
       if(!items.length){
         bulkLog.skip++;
       }else{
-        const text = await generateDraft({
+        const common = items.every(x => x.common);
+        const payload = {
           area: bulkArea, bytes, chars: Math.round(bytes / 3), tone, number: s.number,
           items: items.map(x => ({ kind:x.kind, title:x.title, date:x.date, desc:x.desc, label:x.label || '',
                                    student:x.student, teacher:x.teacher, keywords:x.keywords })),
-        });
+          vary: common, variant: s.number,
+        };
+        let text = await generateDraft(payload);
+        // 공통 자료뿐이라 앞사람 글과 너무 닮으면, 짜임을 바꿔 한 번만 다시 써 봅니다.
+        if(common && made.some(t => likeness(t, text) > TOO_ALIKE)){
+          bulkLog.again++;
+          paintProg();
+          const retry = await generateDraft({ ...payload, variant: s.number + 3 });
+          const before = Math.max(0, ...made.map(t => likeness(t, text)));
+          const after  = Math.max(0, ...made.map(t => likeness(t, retry)));
+          if(after < before) text = retry;
+        }
+        made.push(text);
         await saveDraftOf(s.id, bulkArea, text, items.map(x => x.title));
         bulkLog.ok++;
         quotaWait = Math.max(900, Math.round(quotaWait / 2));   // 잘 되면 다시 빨라집니다
@@ -327,6 +347,23 @@ function updateCount(){
     + `  (한글 3 · 영문·숫자·공백 1)`;
   el.style.color = left < 0 ? 'var(--warn)' : 'var(--muted)';
 }
+
+// ── 글이 서로 얼마나 닮았는지 ───────────────────────────────
+// 글자 세 개씩 끊어 겹치는 비율을 봅니다. 1 에 가까울수록 같은 글입니다.
+function triGrams(s){
+  const t = String(s).replace(/\s+/g, '');
+  const set = new Set();
+  for(let i = 0; i + 3 <= t.length; i++) set.add(t.slice(i, i + 3));
+  return set;
+}
+function likeness(a, b){
+  const A = triGrams(a), B = triGrams(b);
+  if(!A.size || !B.size) return 0;
+  let hit = 0;
+  for(const g of A) if(B.has(g)) hit++;
+  return hit / (A.size + B.size - hit);
+}
+const TOO_ALIKE = 0.8;
 
 // ── 내려받기 (csv · xlsx) ───────────────────────────────────
 const p2 = n => String(n).padStart(2, '0');
