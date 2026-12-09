@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>생기부 자료 · 학급 관리 시스템</title>
-<meta name="version" content="v261209.1403">
+<meta name="version" content="v261209.1415">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .layout{display:grid;grid-template-columns:212px 1fr;gap:18px;align-items:start;}
@@ -44,7 +44,7 @@
 import { boot, doSignOut } from './assets/auth.js';
 import { getDoc, getDocs, setDoc, query, where, eventsCol, evRecRef, evNoteRef,
          logsCol, draftRef, loadStudents, nowIso, saveErr } from './assets/db.js';
-import { generateDraft } from './assets/ai.js';
+import { generateDraft, draftModel } from './assets/ai.js';
 import { AI_READY } from './assets/config.js';
 import { setApp, esc, headerHtml, bindHeader, showToast, confirmBox, copyText,
          loadingHtml, fmtDateFull, $, $$, on } from './assets/ui.js';
@@ -57,6 +57,7 @@ let ctx = null, students = [], events = [];
 let cur = null, tab = '자율', sources = [], excluded = new Set(), draft = {}, drafting = false;
 // 여러 명 한꺼번에 만들기 — 왼쪽 명단의 체크박스로 고릅니다.
 let picked = new Set(), bulkArea = '자율', bulkRun = false, bulkStop = false, bulkLog = null;
+let bulkCommon = true;   // 개인 기록이 없는 학생에게도 행사 설명을 반영할지
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ── 자료 모으기 ─────────────────────────────────────────────
@@ -69,11 +70,15 @@ async function gather(sid){
     try{ const d = await getDoc(evRecRef(ev.id, sid));  if(d.exists()) r = d.data(); }catch{}
     try{ const d = await getDoc(evNoteRef(ev.id, sid)); if(d.exists()) n = d.data(); }catch{}
     const text = [r?.text, n?.text].filter(Boolean).join('\n');
-    if(!text && !(n?.keywords || []).length) continue;
+    const kw = n?.keywords || [];
+    const desc = ev.description || '';
+    // 소감도 관찰도 없어도 행사 설명이 있으면 넣습니다. 반 전체가 함께한 활동이라
+    // 개인 기록이 없는 학생에게도 '참여했다'는 사실과 활동 내용은 그대로 해당합니다.
+    if(!text && !kw.length && !desc) continue;
     items.push({
-      key: `ev_${ev.id}`, kind: ev.area, title: ev.title, date: ev.date,
-      desc: ev.description || '',
-      student: r?.text || '', teacher: n?.text || '', keywords: n?.keywords || [],
+      key: `ev_${ev.id}`, kind: ev.area, title: ev.title, date: ev.date, desc,
+      student: r?.text || '', teacher: n?.text || '', keywords: kw,
+      common: !text && !kw.length,          // 개인 기록 없이 행사 설명만 있는 자료
       text,
     });
   }
@@ -127,7 +132,7 @@ async function makeDraft(){
     drafting = false; render();
     const ta = $('#dText');
     if(ta){ ta.value = text; updateCount(); }
-    showToast('초안을 만들었습니다. 꼭 읽고 고쳐주세요 ✓');
+    showToast(`초안을 만들었습니다${draftModel() ? ` (${draftModel()})` : ''}. 꼭 읽고 고쳐주세요 ✓`, 4200);
   }catch(e){
     drafting = false; render();
     showToast(e.message || '초안 생성 실패', 5200);
@@ -203,6 +208,9 @@ function bulkHtml(){
         ? '<button class="btn btn-danger" id="bStop">중지</button>'
         : `<button class="btn btn-primary" id="bRun"${picked.size ? '' : ' disabled'}>✨ 고른 ${picked.size}명 초안 생성</button>`}
     </div>
+    <label class="check" style="margin-top:11px;font-size:12.5px">
+      <input type="checkbox" id="bCommon" ${bulkCommon ? 'checked' : ''} ${bulkRun ? 'disabled' : ''}>
+      소감이 없는 학생도 행사 설명으로 반영하기</label>
     <div class="bulk-prog" id="bulkProg">${bulkProgHtml()}</div>
   </div>`;
 }
@@ -228,6 +236,7 @@ async function runBulk(){
   bulkArea = $('#bArea').value;
   const chars = Math.max(100, Math.min(1500, parseInt($('#bChars').value, 10) || DEFAULT_CHARS[bulkArea]));
   const tone = $('#bTone').value;
+  bulkCommon = $('#bCommon').checked;
 
   bulkRun = true; bulkStop = false;
   bulkLog = { total:list.length, done:0, ok:0, skip:0, fail:0, now:'', errs:[] };
@@ -240,7 +249,8 @@ async function runBulk(){
     paintProg();
     try{
       const got = await gather(s.id);
-      const items = got.filter(x => bulkArea === '종합' ? true : x.kind === bulkArea);
+      const items = got.filter(x => (bulkArea === '종합' || x.kind === bulkArea)
+                                 && (bulkCommon || !x.common));
       if(!items.length){
         bulkLog.skip++;
       }else{
@@ -281,6 +291,7 @@ function bindBulk(){
     bulkArea = e.target.value;
     const c = $('#bChars'); if(c) c.value = DEFAULT_CHARS[bulkArea];
   });
+  on('#bCommon', 'change', e => { bulkCommon = e.target.checked; });
 }
 
 function updateCount(){
@@ -300,10 +311,12 @@ function srcHtml(s){
       <label class="check btn-sm" style="padding:4px 9px"><input type="checkbox" data-src="${s.key}" ${off ? '' : 'checked'}> 포함</label>
       <span class="pill ${s.kind === '상담' ? 'pill-warn' : 'pill-info'}">${s.kind}</span>
       <b style="font-size:13.5px">${esc(s.title)}</b>
+      ${s.common ? '<span class="pill">학급 공통</span>' : ''}
       <div class="grow"></div>
       <span class="tiny dim">${s.date ? fmtDateFull(s.date) : ''}</span>
     </div>
     ${s.desc ? `<div class="tiny dim" style="margin-bottom:5px">${esc(s.desc)}</div>` : ''}
+    ${s.common ? '<div class="tiny" style="color:var(--dim)">이 학생의 소감·관찰 기록은 없습니다. 행사 설명만 반영됩니다.</div>' : ''}
     ${s.student ? `<div class="src-body"><b>학생 소감</b> ${esc(s.student)}</div>` : ''}
     ${s.teacher ? `<div class="src-body" style="margin-top:4px"><b>${s.kind === '상담' ? '상담 내용' : '교사 관찰'}</b> ${esc(s.teacher)}</div>` : ''}
     ${s.keywords?.length ? `<div style="margin-top:6px">${s.keywords.map(k => `<span class="pill pill-info" style="margin-right:4px">${esc(k)}</span>`).join('')}</div>` : ''}
@@ -320,8 +333,8 @@ function rightHtml(){
     <div class="section-title" style="margin-top:0">모인 자료 ${list.length ? `(${chosen().length}/${list.length}건 사용)` : ''}</div>
     ${list.length ? list.map(srcHtml).join('')
       : `<div class="empty small"><span class="em">📭</span>${tab === '종합'
-          ? '아직 상담 기록도 행사 기록도 없습니다.'
-          : `'${tab}' 영역 행사에 이 학생의 기록이 없습니다.<br>학교 행사에서 영역을 '${tab}'로 둔 행사를 만들고 기록을 남겨주세요.`}</div>`}
+          ? '아직 상담 기록도 행사도 없습니다.'
+          : `'${tab}' 영역 행사가 없습니다.<br>학교 행사에서 영역을 '${tab}'로 둔 행사를 만들어주세요. 설명만 적어두어도 자료로 들어옵니다.`}</div>`}
 
     <div class="section-title">초안</div>
     <div class="panel">
@@ -356,6 +369,7 @@ function render(){
     <div class="wrap wrap-wide">
       <div class="page-title">생기부 자료</div>
       <div class="page-sub">학교 행사와 상담에 쌓인 기록을 학생별로 모아 생기부 초안을 만듭니다.
+        소감을 쓰지 않은 학생에게는 행사 설명이 '학급 공통' 자료로 들어갑니다.
         왼쪽에서 학생을 체크하면 여러 명 것을 한꺼번에 만들 수 있습니다.</div>
       <div class="layout">
         <div class="slist">

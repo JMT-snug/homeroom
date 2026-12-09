@@ -45,6 +45,10 @@ var API_BASE = API_ROOT + 'models/';
 var DEFAULT_MODEL_PREFS = 'flash-latest, flash, pro-latest, pro';
 var MODEL_CACHE_KEY = 'gemini_models_v1';
 var MODEL_CACHE_SEC = 6 * 60 * 60;        // 목록은 6시간 동안 다시 묻지 않습니다
+var MODEL_TRIES = 2;                      // 모델을 몇 개까지 시도할지 (오래 매달리지 않게)
+var MODEL_BUDGET_MS = 100 * 1000;         // 전체 시도 시간. 넘으면 그만둡니다
+/** 글 쓰는 모델이 아닌 것들 — 이름으로 걸러냅니다. */
+var NOT_TEXT = /image|imagen|audio|tts|speech|live|embedding|veo|robotics|computer-use/;
 
 function doGet() {
   return json({ ok: true, msg: '학급 관리 시스템 초안 생성기가 살아 있습니다.' });
@@ -77,8 +81,9 @@ function doPost(e) {
     var items = body.items || [];
     if (!items.length) return json({ ok: false, error: '보낼 자료가 없습니다.' });
 
+    var began = Date.now();
     var out = generate(key, props, buildPrompt(body));
-    return json({ ok: true, text: out.text, model: out.model });
+    return json({ ok: true, text: out.text, model: out.model, ms: Date.now() - began });
   } catch (err) {
     return json({ ok: false, error: String(err) });
   }
@@ -128,6 +133,14 @@ function areaGuide(area) {
   return '행동특성 및 종합의견입니다. 한 해 동안의 전반적인 모습과 변화, 관계 맺는 방식, 성장한 지점을 균형 있게 씁니다.';
 }
 
+/** 이 학생 개인의 기록(소감·관찰·키워드)이 있는 자료인지 */
+function personal(it) {
+  return !!(it.student || it.teacher || (it.keywords && it.keywords.length));
+}
+function hasCommon(items) {
+  return (items || []).some(function (it) { return !personal(it); });
+}
+
 function buildPrompt(b) {
   var area = b.area || '종합';
   var chars = b.chars || 500;
@@ -145,13 +158,17 @@ function buildPrompt(b) {
   lines.push('- 자료에 없는 사실, 수상 실적, 수치는 절대 지어내지 않습니다.');
   lines.push('- 추측성 평가("~일 것으로 보임")나 과장된 수식어는 쓰지 않습니다.');
   lines.push('- 구체적인 행동과 그 결과를 함께 적어 관찰 가능한 사실 중심으로 씁니다.');
+  if (hasCommon(b.items))
+    lines.push('- "학급 공통" 으로 표시한 자료는 반 전체가 함께한 활동이고 이 학생 개인 기록은 없습니다. '
+      + '활동에 참여한 사실과 활동 내용까지만 쓰고, 그 학생이 맡은 역할·태도·변화는 지어내지 않습니다.');
   lines.push('- 결과물은 본문만 출력합니다. 제목, 머리말, 따옴표, 설명을 붙이지 않습니다.');
   lines.push('');
   lines.push('[자료]');
 
   (b.items || []).forEach(function (it, i) {
     lines.push('');
-    lines.push((i + 1) + '. [' + (it.kind || '') + '] ' + (it.title || '') + (it.date ? ' (' + it.date + ')' : ''));
+    lines.push((i + 1) + '. [' + (it.kind || '') + '] ' + (it.title || '') + (it.date ? ' (' + it.date + ')' : '')
+      + (personal(it) ? '' : ' — 학급 공통 (이 학생 개인 기록 없음)'));
     if (it.desc) lines.push('   활동 설명: ' + it.desc);
     if (it.student) lines.push('   학생 소감: ' + it.student);
     if (it.teacher) lines.push('   교사 관찰: ' + it.teacher);
@@ -217,6 +234,7 @@ function rankModels(models, prefs, allowPreview) {
   models.forEach(function (name) {
     var n = String(name).toLowerCase();
     if (n.indexOf('gemini') < 0) return;
+    if (NOT_TEXT.test(n)) return;
     if (!allowPreview && /preview|experimental|(^|-)exp(-|$)/.test(n)) return;
     var rank = prefs.length;
     for (var i = 0; i < prefs.length; i++) {
@@ -274,9 +292,11 @@ function generate(key, props, prompt) {
   if (!c.list.length)
     throw new Error(c.error || '쓸 수 있는 Gemini 모델을 찾지 못했습니다. GEMINI_KEY 와 MODEL_PREFS 를 확인하세요.');
 
-  var tried = [], last = '';
-  for (var i = 0; i < c.list.length && i < 4; i++) {
-    var r = callGemini(key, c.list[i], prompt);
+  var tried = [], last = '', started = Date.now();
+  for (var i = 0; i < c.list.length && i < MODEL_TRIES; i++) {
+    // 한 번 더 시도하다 브라우저가 기다리다 지치는 일이 없도록 시간을 봅니다.
+    if (i && Date.now() - started > MODEL_BUDGET_MS) { last += ' (시간이 모자라 더 시도하지 않았습니다)'; break; }
+    var r = callGemini(key, c.list[i], prompt, false);
     if (r.ok) return { text: r.text, model: c.list[i] };
     tried.push(c.list[i]);
     last = r.error;
@@ -287,21 +307,32 @@ function generate(key, props, prompt) {
   throw new Error(last + ' (시도한 모델: ' + tried.join(' → ') + ')');
 }
 
-/** 모델 한 번 호출. 던지지 않고 성공 여부를 돌려줍니다. */
-function callGemini(key, model, prompt) {
+/**
+ * 모델 한 번 호출. 던지지 않고 성공 여부를 돌려줍니다.
+ * 요즘 모델은 '생각(thinking)' 에 토큰을 먼저 쓰기 때문에, 끄지 않으면
+ * 출력 한도를 생각으로 다 써 버리고 빈 답을 주는 일이 있습니다. 그래서 꺼서 보내고,
+ * 끌 수 없다는 모델(400)이면 그 모델에 한해 다시 그냥 보냅니다.
+ */
+function callGemini(key, model, prompt, noThinking) {
+  var cfg = { temperature: 0.7, maxOutputTokens: 8192 };
+  if (!noThinking) cfg.thinkingConfig = { thinkingBudget: 0 };
+
   var res = UrlFetchApp.fetch(API_BASE + model + ':generateContent', {
     method: 'post',
     contentType: 'application/json',
     headers: { 'x-goog-api-key': key },
     payload: JSON.stringify({
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.7, maxOutputTokens: 2048 }
+      generationConfig: cfg
     }),
     muteHttpExceptions: true
   });
 
   var code = res.getResponseCode();
   var raw = res.getContentText();
+
+  if (code === 400 && !noThinking && /thinking/i.test(raw)) return callGemini(key, model, prompt, true);
+
   if (code !== 200) {
     return {
       ok: false, code: code,
@@ -312,11 +343,17 @@ function callGemini(key, model, prompt) {
   }
 
   var data = JSON.parse(raw);
-  var parts = data && data.candidates && data.candidates[0] &&
-              data.candidates[0].content && data.candidates[0].content.parts;
+  var cand = data && data.candidates && data.candidates[0];
+  var parts = cand && cand.content && cand.content.parts;
   var text = parts ? parts.map(function (p) { return p.text || ''; }).join('').trim() : '';
-  if (!text) return { ok: false, code: 200, error: model + ' 이(가) 빈 응답을 돌려주었습니다.', retry: true };
-  return { ok: true, text: text };
+  if (text) return { ok: true, text: text };
+
+  var why = (cand && cand.finishReason) || (data && data.promptFeedback && data.promptFeedback.blockReason) || '이유 없음';
+  // 생각만 하다 한도를 넘긴 경우엔 그 모델로 다시 해도 같습니다. 다음 후보로 넘어갑니다.
+  return {
+    ok: false, code: 200, retry: why !== 'SAFETY' && why !== 'PROHIBITED_CONTENT',
+    error: model + ' 이(가) 빈 응답을 돌려주었습니다 (' + why + ').'
+  };
 }
 
 function json(obj) {

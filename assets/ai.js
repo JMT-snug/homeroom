@@ -4,6 +4,11 @@ import { AI_ENDPOINT, AI_READY } from './config.js';
 import { getDoc, secretRef } from './db.js';
 
 let tokenCache = null;
+let lastModel = '';
+const CALL_TIMEOUT_MS = 150000;   // 이보다 오래 걸리면 화면이 멈춘 것처럼 보이므로 끊습니다
+
+/** 가장 마지막 초안을 만든 모델 이름 (없으면 빈 문자열) */
+export const draftModel = () => lastModel;
 
 async function aiToken(){
   if(tokenCache) return tokenCache;
@@ -24,6 +29,8 @@ async function aiToken(){
 async function callScript(payload){
   if(!AI_READY) throw new Error('config.js 의 AI_ENDPOINT 가 비어 있습니다. Apps Script 를 배포하고 주소를 넣어주세요.');
   const token = await aiToken();
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), CALL_TIMEOUT_MS);
   let res;
   try{
     res = await fetch(AI_ENDPOINT, {
@@ -31,9 +38,14 @@ async function callScript(payload){
       // Apps Script 는 OPTIONS(사전 요청)를 처리하지 못하므로 text/plain 으로 보냅니다
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ token, ...payload }),
+      signal: stop.signal,
     });
   }catch(e){
+    if(e.name === 'AbortError')
+      throw new Error('너무 오래 걸려서 멈췄습니다. 잠시 뒤 다시 해보시고, 계속 그러면 Apps Script 속성 MODEL_PREFS 를 flash 쪽으로 바꿔주세요.');
     throw new Error('Apps Script 에 연결하지 못했습니다. 웹앱 주소와 배포 상태를 확인하세요.');
+  }finally{
+    clearTimeout(timer);
   }
   let data;
   try{ data = await res.json(); }
@@ -51,6 +63,7 @@ async function callScript(payload){
 export async function generateDraft({ area, number, chars = 500, tone = '담백한 관찰 기록체', items = [] }){
   if(!items.length) throw new Error('초안에 쓸 자료가 없습니다. 먼저 행사 기록이나 상담 기록을 남겨주세요.');
   const data = await callScript({ area, number, chars, tone, items });
+  lastModel = data.model || '';
   return String(data.text || '').trim();
 }
 
