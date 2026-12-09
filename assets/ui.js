@@ -167,6 +167,17 @@ export function fmtRange(a, b){
   return !b || b === a ? fmtDateFull(a) : `${fmtDateFull(a)} ~ ${fmtDate(b)}`;
 }
 
+/**
+ * NEIS 가 세는 방식의 바이트 수.
+ *   한글·한자처럼 아스키가 아닌 글자  3바이트
+ *   영문·숫자·기호·띄어쓰기·줄바꿈     1바이트
+ */
+export function byteLen(s){
+  let n = 0;
+  for(const ch of String(s ?? '')) n += ch.codePointAt(0) < 128 ? 1 : 3;
+  return n;
+}
+
 export function fmtWhen(iso){
   if(!iso) return '';
   const d = new Date(iso);
