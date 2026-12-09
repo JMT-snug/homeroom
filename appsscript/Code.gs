@@ -7,7 +7,17 @@
  * ── 스크립트 속성 (프로젝트 설정 > 스크립트 속성) ──────────────
  *   GEMINI_KEY    Gemini API 키            ← 절대 저장소에 넣지 마세요
  *   SHARED_TOKEN  임의의 긴 문자열          ← Firestore 의 config/ai.token 과 같은 값
- *   MODEL         (선택) 기본 gemini-2.5-flash
+ *
+ *   ── 어떤 모델을 쓸지 (모두 선택 사항) ──
+ *   모델 이름(버전)은 코드에 적어 두지 않습니다. 쓸 때마다 Gemini 에게
+ *   "지금 쓸 수 있는 모델"을 물어보고, 아래 우선순위대로 고릅니다.
+ *   MODEL_PREFS   우선순위. 쉼표로 구분한 '이름 조각' 입니다.
+ *                 기본값: flash-latest, flash, pro-latest, pro
+ *                 버전 숫자는 적지 마세요. 같은 조각 안에서는 최신 버전이 뽑힙니다.
+ *                 예) 'pro, flash' 로 두면 품질 우선, 'flash-lite, flash' 면 저렴함 우선
+ *   MODEL_PREVIEW on 이면 preview · exp(실험용) 모델도 후보에 넣습니다. 기본은 끔
+ *   MODEL         특정 모델로 못 박고 싶을 때만 적습니다. 적으면 그것을 가장 먼저 쓰고,
+ *                 그 모델이 사라졌으면 우선순위대로 넘어갑니다. 평소에는 비워 두세요.
  *
  * ── 알림을 쓰려면 (학급 일정 하루 전 · 내일 상담 안내) ────────
  *   FIREBASE_PROJECT      Firebase 프로젝트 id (예: homeroom-aeabb)
@@ -29,7 +39,12 @@
  *   주소(.../exec)를 assets/config.js 의 AI_ENDPOINT 에 넣습니다.
  */
 
-var API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
+var API_ROOT = 'https://generativelanguage.googleapis.com/v1beta/';
+var API_BASE = API_ROOT + 'models/';
+/** 우선순위 기본값 — 버전 숫자는 일부러 적지 않습니다. */
+var DEFAULT_MODEL_PREFS = 'flash-latest, flash, pro-latest, pro';
+var MODEL_CACHE_KEY = 'gemini_models_v1';
+var MODEL_CACHE_SEC = 6 * 60 * 60;        // 목록은 6시간 동안 다시 묻지 않습니다
 
 function doGet() {
   return json({ ok: true, msg: '학급 관리 시스템 초안 생성기가 살아 있습니다.' });
@@ -56,14 +71,14 @@ function doPost(e) {
     var key = props.getProperty('GEMINI_KEY');
     if (!key) return json({ ok: false, error: '서버에 GEMINI_KEY 가 설정되지 않았습니다.' });
 
+    // 지금 쓸 수 있는 모델과 고른 순서를 그대로 보여 줍니다 (설정 확인용)
+    if (body.action === 'models') return json(modelReport(key, props, body.refresh === true));
+
     var items = body.items || [];
     if (!items.length) return json({ ok: false, error: '보낼 자료가 없습니다.' });
 
-    var model = props.getProperty('MODEL') || 'gemini-2.5-flash';
-    var text = callGemini(key, model, buildPrompt(body));
-    if (!text) return json({ ok: false, error: '모델이 빈 응답을 돌려주었습니다. 잠시 뒤 다시 시도해주세요.' });
-
-    return json({ ok: true, text: text });
+    var out = generate(key, props, buildPrompt(body));
+    return json({ ok: true, text: out.text, model: out.model });
   } catch (err) {
     return json({ ok: false, error: String(err) });
   }
@@ -146,6 +161,133 @@ function buildPrompt(b) {
   return lines.join('\n');
 }
 
+/* ── 모델 고르기 ─────────────────────────────────────────────
+ * 모델 이름을 코드에 박아 두면 그 버전이 내려가는 날 초안 생성이 멈춥니다.
+ * 그래서 Gemini 에게 지금 쓸 수 있는 목록을 받아 와서, 선생님이 정한
+ * 우선순위(MODEL_PREFS)대로 줄을 세우고 앞에서부터 씁니다.
+ * ──────────────────────────────────────────────────────────── */
+
+/** 지금 쓸 수 있는 모델 목록 (글을 만들 수 있는 것만). 6시간 캐시. */
+function listModels(key, force) {
+  var cache = CacheService.getScriptCache();
+  if (!force) {
+    var hit = cache.get(MODEL_CACHE_KEY);
+    if (hit) { try { return JSON.parse(hit); } catch (e) {} }
+  }
+  var out = [], token = '', guard = 0;
+  do {
+    var url = API_ROOT + 'models?pageSize=200' + (token ? '&pageToken=' + encodeURIComponent(token) : '');
+    var res = UrlFetchApp.fetch(url, {
+      method: 'get', headers: { 'x-goog-api-key': key }, muteHttpExceptions: true
+    });
+    if (res.getResponseCode() !== 200)
+      throw new Error('모델 목록을 불러오지 못했습니다 (' + res.getResponseCode() + '): '
+        + res.getContentText().slice(0, 200));
+    var data = JSON.parse(res.getContentText());
+    (data.models || []).forEach(function (m) {
+      if ((m.supportedGenerationMethods || []).indexOf('generateContent') < 0) return;
+      out.push(String(m.name || '').replace(/^models\//, ''));
+    });
+    token = data.nextPageToken || '';
+  } while (token && ++guard < 10);
+  cache.put(MODEL_CACHE_KEY, JSON.stringify(out), MODEL_CACHE_SEC);
+  return out;
+}
+
+/** 'gemini-2.5-flash' → 2.5 . 이름 안의 버전 숫자를 뽑습니다. */
+function modelVersion(name) {
+  var m = String(name).match(/-(\d+(?:\.\d+)?)/);
+  return m ? parseFloat(m[1]) : 0;
+}
+
+/** 선생님이 정한 우선순위. 쉼표로 구분한 이름 조각입니다. */
+function modelPrefs(props) {
+  var raw = props.getProperty('MODEL_PREFS') || DEFAULT_MODEL_PREFS;
+  return raw.split(',').map(function (s) { return s.trim().toLowerCase(); })
+            .filter(function (s) { return !!s; });
+}
+
+/**
+ * 우선순위대로 줄 세웁니다. 앞에 있을수록 먼저 씁니다.
+ *   1) MODEL_PREFS 에 적힌 순서   2) 같은 순서면 높은 버전
+ *   3) 같은 버전이면 -latest 를 먼저  4) 날짜가 붙은 이름은 뒤로
+ */
+function rankModels(models, prefs, allowPreview) {
+  var scored = [];
+  models.forEach(function (name) {
+    var n = String(name).toLowerCase();
+    if (n.indexOf('gemini') < 0) return;
+    if (!allowPreview && /preview|experimental|(^|-)exp(-|$)/.test(n)) return;
+    var rank = prefs.length;
+    for (var i = 0; i < prefs.length; i++) {
+      if (n.indexOf(prefs[i]) >= 0) { rank = i; break; }
+    }
+    var isLatest = /-latest$/.test(n);
+    scored.push({
+      name: name,
+      rank: rank,
+      // '-latest' 는 늘 그 종류의 최신을 가리키므로 가장 높은 버전으로 봅니다.
+      ver: isLatest ? Infinity : modelVersion(n),
+      latest: isLatest ? 0 : 1,
+      dated: /-\d{3,}$/.test(n) ? 1 : 0
+    });
+  });
+  scored.sort(function (a, b) {
+    return a.rank - b.rank || b.ver - a.ver || a.latest - b.latest
+        || a.dated - b.dated || a.name.length - b.name.length
+        || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  });
+  return scored.map(function (s) { return s.name; });
+}
+
+/** 이번에 쓸 후보들. 앞에서부터 시도합니다. */
+function modelCandidates(key, props, force) {
+  var fixed = String(props.getProperty('MODEL') || '').trim();
+  var list = [], err = '';
+  try {
+    list = rankModels(listModels(key, force), modelPrefs(props),
+      String(props.getProperty('MODEL_PREVIEW') || '').toLowerCase() === 'on');
+  } catch (e) { err = String(e.message || e); }
+  if (fixed) {
+    list = [fixed].concat(list.filter(function (n) { return n !== fixed; }));
+  }
+  return { list: list, error: err };
+}
+
+/** 지금 상태를 사람이 읽게 (action: 'models') */
+function modelReport(key, props, force) {
+  var c = modelCandidates(key, props, force);
+  return {
+    ok: !!c.list.length,
+    error: c.list.length ? '' : (c.error || '쓸 수 있는 모델을 찾지 못했습니다.'),
+    prefs: modelPrefs(props),
+    fixed: String(props.getProperty('MODEL') || '').trim(),
+    preview: String(props.getProperty('MODEL_PREVIEW') || '').toLowerCase() === 'on',
+    models: c.list,
+    note: c.error || ''
+  };
+}
+
+/** 후보를 앞에서부터 시도해 초안을 받아 옵니다. */
+function generate(key, props, prompt) {
+  var c = modelCandidates(key, props, false);
+  if (!c.list.length)
+    throw new Error(c.error || '쓸 수 있는 Gemini 모델을 찾지 못했습니다. GEMINI_KEY 와 MODEL_PREFS 를 확인하세요.');
+
+  var tried = [], last = '';
+  for (var i = 0; i < c.list.length && i < 4; i++) {
+    var r = callGemini(key, c.list[i], prompt);
+    if (r.ok) return { text: r.text, model: c.list[i] };
+    tried.push(c.list[i]);
+    last = r.error;
+    // 목록에 있었는데 없다고 하면 캐시가 낡은 것입니다. 다음 번에 다시 받아 옵니다.
+    if (r.code === 404) CacheService.getScriptCache().remove(MODEL_CACHE_KEY);
+    if (!r.retry) break;
+  }
+  throw new Error(last + ' (시도한 모델: ' + tried.join(' → ') + ')');
+}
+
+/** 모델 한 번 호출. 던지지 않고 성공 여부를 돌려줍니다. */
 function callGemini(key, model, prompt) {
   var res = UrlFetchApp.fetch(API_BASE + model + ':generateContent', {
     method: 'post',
@@ -160,13 +302,21 @@ function callGemini(key, model, prompt) {
 
   var code = res.getResponseCode();
   var raw = res.getContentText();
-  if (code !== 200) throw new Error('Gemini 오류 ' + code + ': ' + raw.slice(0, 300));
+  if (code !== 200) {
+    return {
+      ok: false, code: code,
+      error: 'Gemini 오류 ' + code + ': ' + raw.slice(0, 300),
+      // 모델 탓일 수 있는 것만 다음 후보로 넘어갑니다 (키·권한 문제는 넘어가도 같습니다)
+      retry: code === 404 || code === 429 || code === 500 || code === 503
+    };
+  }
 
   var data = JSON.parse(raw);
   var parts = data && data.candidates && data.candidates[0] &&
               data.candidates[0].content && data.candidates[0].content.parts;
-  if (!parts) return '';
-  return parts.map(function (p) { return p.text || ''; }).join('').trim();
+  var text = parts ? parts.map(function (p) { return p.text || ''; }).join('').trim() : '';
+  if (!text) return { ok: false, code: 200, error: model + ' 이(가) 빈 응답을 돌려주었습니다.', retry: true };
+  return { ok: true, text: text };
 }
 
 function json(obj) {
