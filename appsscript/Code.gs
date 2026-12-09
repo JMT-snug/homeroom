@@ -45,7 +45,8 @@ var API_BASE = API_ROOT + 'models/';
 var DEFAULT_MODEL_PREFS = 'flash-latest, flash, pro-latest, pro';
 var MODEL_CACHE_KEY = 'gemini_models_v1';
 var MODEL_CACHE_SEC = 6 * 60 * 60;        // 목록은 6시간 동안 다시 묻지 않습니다
-var MODEL_TRIES = 2;                      // 모델을 몇 개까지 시도할지 (오래 매달리지 않게)
+var MODEL_TRIES = 3;                      // 모델을 몇 개까지 시도할지 (오래 매달리지 않게)
+var NOTHINK_SEC = 24 * 60 * 60;           // '이 모델은 생각 끄기를 안 받는다' 를 기억해 두는 시간
 var MODEL_BUDGET_MS = 100 * 1000;         // 전체 시도 시간. 넘으면 그만둡니다
 /** 글 쓰는 모델이 아닌 것들 — 이름으로 걸러냅니다. */
 var NOT_TEXT = /image|imagen|audio|tts|speech|live|embedding|veo|robotics|computer-use/;
@@ -318,6 +319,11 @@ function generate(key, props, prompt) {
  * 끌 수 없다는 모델(400)이면 그 모델에 한해 다시 그냥 보냅니다.
  */
 function callGemini(key, model, prompt, noThinking) {
+  var cache = CacheService.getScriptCache();
+  var memo = 'nothink_' + model;
+  // 전에 이 모델이 '생각 끄기' 를 거절했다면 처음부터 빼고 보냅니다.
+  if (!noThinking && cache.get(memo)) noThinking = true;
+
   var cfg = { temperature: 0.7, maxOutputTokens: 8192 };
   if (!noThinking) cfg.thinkingConfig = { thinkingBudget: 0 };
 
@@ -335,12 +341,18 @@ function callGemini(key, model, prompt, noThinking) {
   var code = res.getResponseCode();
   var raw = res.getContentText();
 
-  if (code === 400 && !noThinking && /thinking/i.test(raw)) return callGemini(key, model, prompt, true);
+  // 400 은 '보낸 것 중에 못 알아듣는 게 있다' 는 뜻입니다. 모델마다 생각을 끄는 방법이
+  // 다르고(그래서 thinkingBudget 을 거절하는 모델이 있습니다) 오류 글에 이유가 안 나올
+  // 때가 많으므로, 400 이면 일단 그 옵션을 빼고 그 모델로 한 번 더 해 봅니다.
+  if (code === 400 && !noThinking) {
+    cache.put(memo, '1', NOTHINK_SEC);
+    return callGemini(key, model, prompt, true);
+  }
 
   if (code !== 200) {
     return {
       ok: false, code: code,
-      error: 'Gemini 오류 ' + code + ': ' + raw.slice(0, 300),
+      error: (code === 429 ? '사용량 한도에 걸렸습니다 (429). ' : 'Gemini 오류 ' + code + ': ') + raw.slice(0, 300),
       // 모델 탓일 수 있는 것만 다음 후보로 넘어갑니다 (키·권한 문제는 넘어가도 같습니다)
       retry: code === 404 || code === 429 || code === 500 || code === 503
     };
