@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>생기부 자료 · 학급 관리 시스템</title>
-<meta name="version" content="v261209.1426">
+<meta name="version" content="v261209.1456">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .layout{display:grid;grid-template-columns:212px 1fr;gap:18px;align-items:start;}
@@ -58,6 +58,7 @@ let cur = null, tab = '자율', sources = [], excluded = new Set(), draft = {}, 
 // 여러 명 한꺼번에 만들기 — 왼쪽 명단의 체크박스로 고릅니다.
 let picked = new Set(), bulkArea = '자율', bulkRun = false, bulkStop = false, bulkLog = null;
 let bulkCommon = true;   // 개인 기록이 없는 학생에게도 행사 설명을 반영할지
+let quotaWait = 900;     // 한 명과 다음 한 명 사이 쉬는 시간 (한도에 걸리면 늘립니다)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ── 자료 모으기 ─────────────────────────────────────────────
@@ -178,7 +179,7 @@ function bulkProgHtml(){
     return '<span class="dim">이미 초안이 있는 학생은 새로 만든 글로 바뀝니다. 바뀌기 전 글은 그 학생 화면의 [이전 초안으로] 로 되돌릴 수 있습니다.</span>';
   const pct = bulkLog.total ? Math.round(bulkLog.done / bulkLog.total * 100) : 0;
   const body = bulkRun
-    ? `<b style="color:var(--text)">${bulkLog.done}/${bulkLog.total}</b> · ${esc(bulkLog.now || '')} 만드는 중...`
+    ? `<b style="color:var(--text)">${bulkLog.done}/${bulkLog.total}</b> · ${esc(bulkLog.now || '')}${bulkLog.waiting ? '' : ' 만드는 중...'}`
     : `끝났습니다 — 만든 초안 <b style="color:var(--ok)">${bulkLog.ok}명</b>`
       + (bulkLog.skip ? ` · 자료가 없어 건너뜀 <b>${bulkLog.skip}명</b>` : '')
       + (bulkLog.fail ? ` · 실패 <b style="color:var(--warn)">${bulkLog.fail}명</b>` : '');
@@ -241,6 +242,7 @@ async function runBulk(){
   bulkCommon = $('#bCommon').checked;
 
   bulkRun = true; bulkStop = false;
+  quotaWait = 900;
   bulkLog = { total:list.length, done:0, ok:0, skip:0, fail:0, now:'', errs:[] };
   paintPick();
 
@@ -248,6 +250,7 @@ async function runBulk(){
     if(bulkStop){ bulkLog.errs.push('중지했습니다. 남은 학생은 만들지 않았습니다.'); break; }
     const s = list[i];
     bulkLog.now = `${s.number}번 ${s.name}`;
+    bulkLog.waiting = false;
     paintProg();
     try{
       const got = await gather(s.id);
@@ -263,15 +266,26 @@ async function runBulk(){
         });
         await saveDraftOf(s.id, bulkArea, text, items.map(x => x.title));
         bulkLog.ok++;
+        quotaWait = Math.max(900, Math.round(quotaWait / 2));   // 잘 되면 다시 빨라집니다
       }
     }catch(e){
       bulkLog.fail++;
-      bulkLog.errs.push(`${s.number}번 ${s.name} — ${e.message || e}`);
+      const msg = e.message || String(e);
+      bulkLog.errs.push(`${s.number}번 ${s.name} — ${msg}`);
+      // 한도에 걸렸으면 바로 다음 학생으로 가 봐야 또 걸립니다. 한 번 쉬어 갑니다.
+      if(/429|한도|quota|RESOURCE_EXHAUSTED/i.test(msg)) quotaWait = Math.min(quotaWait * 2, 30000);
     }
     bulkLog.done++;
     paintProg();
     // 사용량 제한에 걸리지 않게 한 명마다 조금 쉽니다.
-    if(i < list.length - 1 && !bulkStop) await sleep(900);
+    if(i < list.length - 1 && !bulkStop){
+      if(quotaWait > 900){
+        bulkLog.now = `사용량 한도 때문에 ${Math.round(quotaWait / 1000)}초 쉬는 중`;
+        bulkLog.waiting = true;
+        paintProg();
+      }
+      await sleep(quotaWait);
+    }
   }
 
   bulkRun = false; bulkLog.now = '';
