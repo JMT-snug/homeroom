@@ -4,18 +4,30 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>생기부 자료 · 학급 관리 시스템</title>
-<meta name="version" content="v261209.0848">
+<meta name="version" content="v261209.1403">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .layout{display:grid;grid-template-columns:212px 1fr;gap:18px;align-items:start;}
 @media (max-width:820px){ .layout{grid-template-columns:1fr;} .slist{max-height:190px;} }
 .slist{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:6px;overflow:auto;max-height:72vh;position:sticky;top:76px;}
-.sitem{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:none;color:var(--text);
-  padding:9px 11px;border-radius:9px;font-size:13px;font-family:'Noto Sans KR',sans-serif;}
+.sitem{display:flex;align-items:center;gap:7px;padding:1px 7px 1px 9px;border-radius:9px;}
 .sitem:hover{background:var(--surface2);}
-.sitem.on{background:rgba(99,102,241,.22);font-weight:700;}
+.sitem.on{background:rgba(99,102,241,.22);}
+.sitem .sname{flex:1;min-width:0;display:flex;align-items:center;gap:8px;text-align:left;background:none;border:none;
+  color:var(--text);padding:8px 2px;border-radius:7px;font-size:13px;font-family:'Noto Sans KR',sans-serif;cursor:pointer;}
+.sitem.on .sname{font-weight:700;}
 .sitem .n{color:var(--dim);font-size:11.5px;min-width:24px;}
 .sitem .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);margin-left:auto;}
+.spick{width:15px;height:15px;flex:none;accent-color:var(--primary);cursor:pointer;}
+.spick-all{display:flex;align-items:center;gap:7px;padding:8px 9px;margin-bottom:3px;cursor:pointer;
+  border-bottom:1px solid var(--border);font-size:12px;color:var(--muted);}
+.spick-all.on{color:var(--text);}
+/* 여러 명 한꺼번에 만들기 */
+.bulk{border:1px solid rgba(129,140,248,.45);background:rgba(99,102,241,.10);border-radius:14px;padding:15px 16px;margin-bottom:16px;}
+.bulk-row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;}
+.bulk-prog{margin-top:11px;font-size:12.5px;color:var(--muted);line-height:1.85;}
+.bulk-bar{height:6px;border-radius:999px;background:var(--surface3);overflow:hidden;margin:4px 0 7px;}
+.bulk-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--primary),var(--glow));transition:width .25s;}
 .src{border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:9px;background:var(--surface);}
 .src.off{opacity:.42;}
 .src-head{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;}
@@ -43,6 +55,9 @@ const TONES = ['담백한 관찰 기록체','구체적 사례 중심','성장과
 
 let ctx = null, students = [], events = [];
 let cur = null, tab = '자율', sources = [], excluded = new Set(), draft = {}, drafting = false;
+// 여러 명 한꺼번에 만들기 — 왼쪽 명단의 체크박스로 고릅니다.
+let picked = new Set(), bulkArea = '자율', bulkRun = false, bulkStop = false, bulkLog = null;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ── 자료 모으기 ─────────────────────────────────────────────
 async function gather(sid){
@@ -119,6 +134,16 @@ async function makeDraft(){
   }
 }
 
+/** 한 학생의 한 영역 초안을 저장합니다. 바뀌기 전 글은 prev 로 남겨 되돌릴 수 있게 합니다. */
+async function saveDraftOf(sid, area, text, srcTitles){
+  let prev = '';
+  try{ const d = await getDoc(draftRef(sid)); prev = d.exists() ? (d.data()[area]?.text || '') : ''; }
+  catch(e){ console.warn(e); }
+  await setDoc(draftRef(sid),
+    { [area]: { text, chars:text.length, updatedAt:nowIso(), prev, sources:srcTitles } }, { merge:true });
+  return prev;
+}
+
 async function saveDraft(){
   const text = $('#dText').value.trim();
   const prev = draft[tab]?.text || '';
@@ -138,6 +163,124 @@ async function revertDraft(){
   if(!await confirmBox({ title:'이전 초안으로 되돌릴까요?', message:'지금 적혀 있는 내용은 사라집니다.', danger:true, okLabel:'되돌리기' })) return;
   $('#dText').value = prev; updateCount();
   showToast('되돌렸습니다. [저장]을 눌러야 반영됩니다.');
+}
+
+// ── 여러 명 한꺼번에 ────────────────────────────────────────
+function bulkProgHtml(){
+  if(!bulkLog)
+    return '<span class="dim">이미 초안이 있는 학생은 새로 만든 글로 바뀝니다. 바뀌기 전 글은 그 학생 화면의 [이전 초안으로] 로 되돌릴 수 있습니다.</span>';
+  const pct = bulkLog.total ? Math.round(bulkLog.done / bulkLog.total * 100) : 0;
+  const body = bulkRun
+    ? `<b style="color:var(--text)">${bulkLog.done}/${bulkLog.total}</b> · ${esc(bulkLog.now || '')} 만드는 중...`
+    : `끝났습니다 — 만든 초안 <b style="color:var(--ok)">${bulkLog.ok}명</b>`
+      + (bulkLog.skip ? ` · 자료가 없어 건너뜀 <b>${bulkLog.skip}명</b>` : '')
+      + (bulkLog.fail ? ` · 실패 <b style="color:var(--warn)">${bulkLog.fail}명</b>` : '');
+  return `<div class="bulk-bar"><i style="width:${pct}%"></i></div>${body}`
+    + (bulkLog.errs.length
+        ? `<div class="tiny dim" style="margin-top:6px">${bulkLog.errs.slice(0, 4).map(esc).join('<br>')}</div>` : '');
+}
+
+function bulkHtml(){
+  if(!picked.size && !bulkLog) return '';
+  const names = students.filter(s => picked.has(s.id));
+  const who = names.slice(0, 4).map(s => s.name).join(', ')
+    + (names.length > 4 ? ` 외 ${names.length - 4}명` : '');
+  return `<div class="bulk">
+    <div class="row-between" style="margin-bottom:11px">
+      <b style="font-size:14px">여러 명 한꺼번에 만들기</b>
+      <span class="small muted">${names.length}명 선택${names.length ? ' · ' + esc(who) : ''}</span>
+    </div>
+    <div class="bulk-row">
+      <div style="width:110px"><label class="field">영역</label>
+        <select id="bArea" ${bulkRun ? 'disabled' : ''}>${TABS.map(t =>
+          `<option${t === bulkArea ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div style="width:110px"><label class="field">분량(자)</label>
+        <input type="number" id="bChars" value="${DEFAULT_CHARS[bulkArea]}" min="100" max="1500" step="50" ${bulkRun ? 'disabled' : ''}></div>
+      <div style="width:190px"><label class="field">문체</label>
+        <select id="bTone" ${bulkRun ? 'disabled' : ''}>${TONES.map(t => `<option>${t}</option>`).join('')}</select></div>
+      <div class="grow"></div>
+      ${bulkRun
+        ? '<button class="btn btn-danger" id="bStop">중지</button>'
+        : `<button class="btn btn-primary" id="bRun"${picked.size ? '' : ' disabled'}>✨ 고른 ${picked.size}명 초안 생성</button>`}
+    </div>
+    <div class="bulk-prog" id="bulkProg">${bulkProgHtml()}</div>
+  </div>`;
+}
+
+const paintProg = () => { const el = $('#bulkProg'); if(el) el.innerHTML = bulkProgHtml(); };
+
+/** 체크만 바뀐 경우에는 전체를 다시 그리지 않습니다 (쓰던 초안이 날아가지 않도록). */
+function paintPick(){
+  const box = $('#bulkBox');
+  if(box){ box.innerHTML = bulkHtml(); bindBulk(); }
+  const all = $('#pickAll');
+  if(all) all.checked = !!students.length && picked.size === students.length;
+  const lbl = $('#pickCount');
+  if(lbl) lbl.textContent = picked.size ? `${picked.size}명 선택` : '일괄 생성';
+  const head = document.querySelector('.spick-all');
+  if(head) head.classList.toggle('on', picked.size > 0);
+}
+
+async function runBulk(){
+  const list = students.filter(s => picked.has(s.id));
+  if(!list.length) return;
+  if(!AI_READY){ showToast('config.js 의 AI_ENDPOINT 가 비어 있습니다.'); return; }
+  bulkArea = $('#bArea').value;
+  const chars = Math.max(100, Math.min(1500, parseInt($('#bChars').value, 10) || DEFAULT_CHARS[bulkArea]));
+  const tone = $('#bTone').value;
+
+  bulkRun = true; bulkStop = false;
+  bulkLog = { total:list.length, done:0, ok:0, skip:0, fail:0, now:'', errs:[] };
+  paintPick();
+
+  for(let i = 0; i < list.length; i++){
+    if(bulkStop){ bulkLog.errs.push('중지했습니다. 남은 학생은 만들지 않았습니다.'); break; }
+    const s = list[i];
+    bulkLog.now = `${s.number}번 ${s.name}`;
+    paintProg();
+    try{
+      const got = await gather(s.id);
+      const items = got.filter(x => bulkArea === '종합' ? true : x.kind === bulkArea);
+      if(!items.length){
+        bulkLog.skip++;
+      }else{
+        const text = await generateDraft({
+          area: bulkArea, chars, tone, number: s.number,
+          items: items.map(x => ({ kind:x.kind, title:x.title, date:x.date, desc:x.desc,
+                                   student:x.student, teacher:x.teacher, keywords:x.keywords })),
+        });
+        await saveDraftOf(s.id, bulkArea, text, items.map(x => x.title));
+        bulkLog.ok++;
+      }
+    }catch(e){
+      bulkLog.fail++;
+      bulkLog.errs.push(`${s.number}번 ${s.name} — ${e.message || e}`);
+    }
+    bulkLog.done++;
+    paintProg();
+    // 사용량 제한에 걸리지 않게 한 명마다 조금 쉽니다.
+    if(i < list.length - 1 && !bulkStop) await sleep(900);
+  }
+
+  bulkRun = false; bulkLog.now = '';
+  if(cur && picked.has(cur.id)){
+    try{ const d = await getDoc(draftRef(cur.id)); draft = d.exists() ? d.data() : {}; }catch(e){ console.warn(e); }
+    render();
+  }else{
+    paintPick();
+  }
+  showToast(`일괄 생성 끝 — 만든 초안 ${bulkLog.ok}명`
+    + (bulkLog.skip ? `, 건너뜀 ${bulkLog.skip}명` : '')
+    + (bulkLog.fail ? `, 실패 ${bulkLog.fail}명` : ''), 4600);
+}
+
+function bindBulk(){
+  on('#bRun', 'click', runBulk);
+  on('#bStop', 'click', () => { bulkStop = true; showToast('지금 만들고 있는 학생까지만 하고 멈춥니다.'); });
+  on('#bArea', 'change', e => {
+    bulkArea = e.target.value;
+    const c = $('#bChars'); if(c) c.value = DEFAULT_CHARS[bulkArea];
+  });
 }
 
 function updateCount(){
@@ -212,18 +355,37 @@ function render(){
     ${headerHtml({ title:'📘 생기부 자료', teacher:true, user:ctx.user })}
     <div class="wrap wrap-wide">
       <div class="page-title">생기부 자료</div>
-      <div class="page-sub">학교 행사와 상담에 쌓인 기록을 학생별로 모아 생기부 초안을 만듭니다.</div>
+      <div class="page-sub">학교 행사와 상담에 쌓인 기록을 학생별로 모아 생기부 초안을 만듭니다.
+        왼쪽에서 학생을 체크하면 여러 명 것을 한꺼번에 만들 수 있습니다.</div>
       <div class="layout">
         <div class="slist">
-          ${students.map(s => `<button class="sitem${cur?.id === s.id ? ' on' : ''}" data-s="${s.id}">
-            <span class="n">${s.number}</span>${esc(s.name)}</button>`).join('')
+          ${students.length ? `<label class="spick-all${picked.size ? ' on' : ''}">
+              <input type="checkbox" class="spick" id="pickAll" ${picked.size === students.length ? 'checked' : ''}>
+              전체<span class="grow"></span><span class="tiny dim" id="pickCount">${
+                picked.size ? `${picked.size}명 선택` : '일괄 생성'}</span>
+            </label>` : ''}
+          ${students.map(s => `<div class="sitem${cur?.id === s.id ? ' on' : ''}">
+            <input type="checkbox" class="spick" data-pick="${s.id}" ${picked.has(s.id) ? 'checked' : ''}
+              title="한꺼번에 만들 학생으로 고르기">
+            <button class="sname" data-s="${s.id}"><span class="n">${s.number}</span>${esc(s.name)}</button>
+          </div>`).join('')
             || '<div class="small dim" style="padding:12px">학생 명단이 비어 있습니다.</div>'}
         </div>
-        <div>${rightHtml()}</div>
+        <div><div id="bulkBox">${bulkHtml()}</div>${rightHtml()}</div>
       </div>
     </div>`);
 
   bindHeader(doSignOut);
+  bindBulk();
+  on('#pickAll', 'change', e => {
+    picked = e.target.checked ? new Set(students.map(s => s.id)) : new Set();
+    $$('[data-pick]').forEach(c => { c.checked = picked.has(c.dataset.pick); });
+    paintPick();
+  });
+  $$('[data-pick]').forEach(c => c.onchange = () => {
+    c.checked ? picked.add(c.dataset.pick) : picked.delete(c.dataset.pick);
+    paintPick();
+  });
   $$('[data-s]').forEach(b => b.onclick = () => selectStudent(b.dataset.s));
   $$('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
   $$('[data-src]').forEach(b => b.onchange = () => {
