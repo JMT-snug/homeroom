@@ -17,7 +17,8 @@ rules_version = '2';
 //       seatClaims/{학생}         1인 1석 보장
 //     counselSlots/{날짜_시각}    상담 시간 칸
 //     counselResv/{날짜_시각}     상담 예약자        (본인·교사만)
-//     counselLogs/{기록}          상담 기록          (교사 전용)
+//     counselLogs/{기록}          상담·관찰 기록      (교사 전용)
+//                                 type:'observe' 면 교사 관찰 기록입니다.
 //     events/{행사}
 //       records/{학생}            학생 소감          (본인·교사만)
 //       teacherNotes/{학생}       교사 관찰          (교사 전용)
@@ -171,7 +172,8 @@ service cloud.firestore {
         allow delete: if isTeacher() || (isAuth() && resource.data.uid == request.auth.uid);
       }
 
-      // ===== 상담 기록 ===== 학생은 어떤 경우에도 읽을 수 없습니다.
+      // ===== 상담 기록 · 교사 관찰 기록 ===== 학생은 어떤 경우에도 읽을 수 없습니다.
+      // 둘을 한 곳에 둡니다. type:'observe' 가 관찰 기록입니다(규칙은 똑같이 교사 전용).
       match /counselLogs/{logId} {
         allow read, write: if isTeacher();
       }

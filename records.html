@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>생기부 자료 · 학급 관리 시스템</title>
-<meta name="version" content="v261210.0841">
+<meta name="version" content="v261210.1456">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .layout{display:grid;grid-template-columns:212px 1fr;gap:18px;align-items:start;}
@@ -97,6 +97,16 @@ async function gather(sid){
       .sort((a,b) => (a.date || '').localeCompare(b.date || ''));
   }catch(e){ console.warn(e); }
   for(const l of logs){
+    // 교사 관찰 기록도 같은 곳에 쌓입니다. 상담이 아니므로 '누가 왔는지'가 없습니다.
+    if(l.type === 'observe'){
+      const body = [l.summary, l.detail].filter(Boolean).join('\n');
+      items.push({
+        key: `obs_${l.id}`, kind: '관찰', title: `교사 관찰${l.area ? ' · ' + l.area : ''}`,
+        date: l.date, desc: l.place || '',
+        student: '', teacher: body, keywords: [], text: body,
+      });
+      continue;
+    }
     const who = [l.target?.student ? '학생' : '', l.target?.parent ? '학부모' : ''].filter(Boolean).join('·');
     items.push({
       key: `log_${l.id}`, kind: '상담', title: `${who} 상담${l.kind === '단체' ? ' (단체)' : ''}`,
@@ -415,7 +425,7 @@ function srcHtml(s){
   return `<div class="src${off ? ' off' : ''}">
     <div class="src-head">
       <label class="check btn-sm" style="padding:4px 9px"><input type="checkbox" data-src="${s.key}" ${off ? '' : 'checked'}> 포함</label>
-      <span class="pill ${s.kind === '상담' ? 'pill-warn' : 'pill-info'}">${s.kind}</span>
+      <span class="pill ${s.kind === '상담' ? 'pill-warn' : s.kind === '관찰' ? 'pill-ok' : 'pill-info'}">${s.kind}</span>
       <b style="font-size:13.5px">${esc(s.label || s.title)}</b>
       ${s.common ? '<span class="pill">학급 공통</span>' : ''}
       <div class="grow"></div>

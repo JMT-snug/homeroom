@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>상담 · 학급 관리 시스템</title>
-<meta name="version" content="v261210.0841">
+<meta name="version" content="v261210.1456">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 /* ── 달력 ───────────────────────────────────────────────── */
@@ -529,6 +529,10 @@ function attendOf(l){
   return a;
 }
 
+/** 기록은 두 가지입니다 — 상담 기록과 교사 관찰 기록. type 이 없는 예전 기록은 상담입니다. */
+const isObs = l => l?.type === 'observe';
+const OBS_AREAS = ['수업·학습','교우 관계','생활 태도','책임·역할','진로·흥미','배려·봉사','건강·안전','기타'];
+
 function openLogForm(log){
   const edit = !!log;
   const l = log || { date:todayStr(), place:'', summary:'', detail:'', followUp:'' };
@@ -652,30 +656,118 @@ function openLogForm(log){
   };
 }
 
-let logFilter = '';
+/** 교사 관찰 기록 — '누가 왔는지'가 아니라 '무엇을 보았는지'를 남깁니다.
+ *  상담 기록과 같은 곳(counselLogs)에 type:'observe' 로 저장하므로
+ *  생기부 자료의 '종합' 자료로 그대로 올라옵니다. 학생에게는 보이지 않습니다. */
+function openObsForm(log){
+  const edit = !!log;
+  const l = log || { date:todayStr(), area:OBS_AREAS[0], place:'', summary:'', detail:'', followUp:'' };
+  const sel = new Set(log?.studentIds || []);
+
+  openModal(`
+    <div class="modal-title">${edit ? '관찰 기록 수정' : '관찰 기록하기'}</div>
+    <div class="modal-sub">수업·생활 중에 지켜본 모습을 그때그때 적어 둡니다.
+      <b>생기부 자료</b>의 종합 자료로 함께 올라가니, 본 대로 적어 두면 초안에 그대로 쓰입니다.</div>
+
+    <div class="field-row">
+      <div><label class="field">날짜</label><input type="date" id="oDate" value="${l.date}"></div>
+      <div><label class="field">갈래</label>
+        <select id="oArea">${OBS_AREAS.map(a =>
+          `<option${(l.area || OBS_AREAS[0]) === a ? ' selected' : ''}>${a}</option>`).join('')}</select></div>
+      <div><label class="field">상황 (선택)</label>
+        <input type="text" id="oPlace" value="${esc(l.place || '')}" placeholder="수업 중, 쉬는 시간, 청소 시간 등"></div>
+    </div>
+
+    <label class="field" style="margin-top:13px">누구를 <span style="font-weight:400;text-transform:none;letter-spacing:0">—
+      한 모습을 여럿이 함께 보였다면 여러 명을 골라도 됩니다.</span></label>
+    <div class="pick-grid">
+      ${students.length ? students.map(st => `<label class="check${sel.has(st.id) ? ' on' : ''}" data-stulbl="${st.id}">
+        <input type="checkbox" data-stu="${st.id}" ${sel.has(st.id) ? 'checked' : ''}>
+        ${esc(st.number + '번 ' + (st.name || '(이름 없음)'))}</label>`).join('')
+        : '<div class="small muted" style="padding:6px 2px">먼저 학생을 등록하세요.</div>'}
+    </div>
+
+    <div style="margin-top:12px"><label class="field">요약 한 줄</label>
+      <input type="text" id="oSum" value="${esc(l.summary || '')}" placeholder="예: 모둠 과제에서 기록 맡기를 자청함"></div>
+    <div style="margin-top:10px"><label class="field">관찰 내용</label>
+      <textarea id="oDetail" style="min-height:140px" placeholder="본 대로 적어 두세요. 무엇을 어떻게 했는지가 들어 있으면 초안이 훨씬 나아집니다.">${esc(l.detail || '')}</textarea></div>
+    <div style="margin-top:10px"><label class="field">다음에 볼 것 (선택)</label>
+      <textarea id="oFollow" style="min-height:70px" placeholder="이어서 지켜볼 점">${esc(l.followUp || '')}</textarea></div>
+
+    <div class="modal-acts">
+      ${edit ? '<button class="btn btn-danger" id="oDel" style="margin-right:auto">삭제</button>' : ''}
+      <button class="btn btn-ghost" id="oCancel">취소</button>
+      <button class="btn btn-primary" id="oSave">저장</button>
+    </div>`, { wide:true });
+
+  $$('[data-stulbl]').forEach(lb => lb.addEventListener('change', e => lb.classList.toggle('on', e.target.checked)));
+  $('#oCancel').onclick = closeModal;
+  if($('#oDel')) $('#oDel').onclick = async () => {
+    if(!await confirmBox({ title:'이 관찰 기록을 지울까요?', message:'되돌릴 수 없습니다.', okLabel:'삭제', danger:true })) return;
+    try{ await deleteDoc(logRef(log.id)); closeModal(); showToast('삭제했습니다 ✓'); }
+    catch(e){ showToast(saveErr(e)); }
+  };
+  $('#oSave').onclick = async () => {
+    const ids = $$('[data-stu]').filter(c => c.checked).map(c => c.dataset.stu);
+    const data = {
+      type: 'observe',
+      date: $('#oDate').value,
+      area: $('#oArea').value,
+      place: $('#oPlace').value.trim(),
+      studentIds: ids,
+      kind: ids.length > 1 ? '단체' : '개별',
+      summary: $('#oSum').value.trim(),
+      detail: $('#oDetail').value.trim(),
+      followUp: $('#oFollow').value.trim(),
+      updatedAt: nowIso(),
+    };
+    if(!data.date){ showToast('날짜를 고르세요.'); return; }
+    if(!ids.length){ showToast('관찰한 학생을 한 명 이상 고르세요.'); return; }
+    if(!data.summary && !data.detail){ showToast('요약이나 내용을 적어주세요.'); return; }
+    try{
+      const id = log?.id || `obs_${Date.now()}`;
+      if(!log) data.createdAt = nowIso();
+      await setDoc(logRef(id), data, { merge:true });
+      closeModal(); showToast('저장했습니다 ✓');
+    }catch(e){ showToast(saveErr(e)); }
+  };
+}
+
+let logFilter = '', logType = '';
 function logsHtml(){
-  const list = logs
+  const nC = logs.filter(l => !isObs(l)).length, nO = logs.length - nC;
+  const byType = logs.filter(l => !logType || (logType === 'observe') === isObs(l));
+  const list = byType
     .filter(l => !logFilter || (l.studentIds || []).includes(logFilter))
     .sort((a,b) => (b.date || '').localeCompare(a.date || ''));
   const nameOf = id => { const s = students.find(x => x.id === id); return s ? `${s.number}번 ${s.name}` : '(삭제된 학생)'; };
   const whoLine = l => {
+    if(isObs(l)) return (l.studentIds || []).map(id => esc(nameOf(id))).join(' · ');
     const a = attendOf(l);
     return Object.keys(a).map(id => {
       const tag = [a[id].s ? '학생' : '', a[id].p ? '학부모' : ''].filter(Boolean).join('·');
       return `${esc(nameOf(id))}<span class="dim">(${tag})</span>`;
     }).join(' · ');
   };
+  const empty = logFilter ? '이 학생의 기록이 없습니다.'
+    : logType === 'observe' ? '아직 관찰 기록이 없습니다.'
+    : logType === 'counsel' ? '아직 상담 기록이 없습니다.'
+    : '아직 상담·관찰 기록이 없습니다.';
 
   return `
     <div class="panel" style="margin-bottom:14px">
       <div class="row">
         <button class="btn btn-primary" id="bNewLog">＋ 상담 기록하기</button>
+        <button class="btn" id="bNewObs">＋ 관찰 기록하기</button>
         <div class="grow"></div>
-        <label class="field" style="margin:0 6px 0 0;align-self:center">학생별 보기</label>
+        <div class="row" style="gap:3px">
+          ${[['', `전체 ${logs.length}`], ['counsel', `상담 ${nC}`], ['observe', `관찰 ${nO}`]].map(([v, t]) =>
+            `<button class="btn btn-sm ${logType === v ? 'btn-primary' : 'btn-ghost'}" data-ltype="${v}">${t}</button>`).join('')}
+        </div>
         <select id="fStu" style="width:auto;min-width:170px">
-          <option value="">전체 (${logs.length}건)</option>
+          <option value="">학생 전체 (${byType.length}건)</option>
           ${students.map(s => {
-            const n = logs.filter(l => (l.studentIds || []).includes(s.id)).length;
+            const n = byType.filter(l => (l.studentIds || []).includes(s.id)).length;
             return `<option value="${s.id}"${logFilter === s.id ? ' selected' : ''}>${s.number}번 ${esc(s.name)} (${n})</option>`;
           }).join('')}
         </select>
@@ -684,9 +776,11 @@ function logsHtml(){
     ${list.length ? list.map(l => `<div class="log">
       <div class="log-head">
         <b>${fmtDateFull(l.date)}</b>
-        <span class="pill ${l.kind === '단체' ? 'pill-info' : 'pill-off'}">${l.kind}</span>
-        ${l.target?.student ? '<span class="pill pill-ok">학생</span>' : ''}
-        ${l.target?.parent ? '<span class="pill pill-warn">학부모</span>' : ''}
+        ${isObs(l)
+          ? `<span class="pill pill-ok">👀 관찰</span>${l.area ? `<span class="pill pill-info">${esc(l.area)}</span>` : ''}`
+          : `<span class="pill ${l.kind === '단체' ? 'pill-info' : 'pill-off'}">${l.kind}</span>
+             ${l.target?.student ? '<span class="pill pill-ok">학생</span>' : ''}
+             ${l.target?.parent ? '<span class="pill pill-warn">학부모</span>' : ''}`}
         ${l.place ? `<span class="small dim">· ${esc(l.place)}</span>` : ''}
         <div class="grow"></div>
         <button class="btn btn-ghost btn-sm" data-edit="${l.id}">수정</button>
@@ -694,9 +788,9 @@ function logsHtml(){
       <div class="small muted" style="margin-bottom:7px">${whoLine(l)}</div>
       ${l.summary ? `<div style="font-weight:700;margin-bottom:5px">${esc(l.summary)}</div>` : ''}
       ${l.detail ? `<div class="log-body">${esc(l.detail)}</div>` : ''}
-      ${l.followUp ? `<div class="small" style="margin-top:9px;padding-top:9px;border-top:1px solid var(--border);color:#FCD34D">후속: ${esc(l.followUp)}</div>` : ''}
+      ${l.followUp ? `<div class="small" style="margin-top:9px;padding-top:9px;border-top:1px solid var(--border);color:#FCD34D">${isObs(l) ? '다음에' : '후속'}: ${esc(l.followUp)}</div>` : ''}
     </div>`).join('')
-    : `<div class="empty"><span class="em">💬</span>${logFilter ? '이 학생의 상담 기록이 없습니다.' : '아직 상담 기록이 없습니다.'}<br>위 버튼으로 첫 기록을 남겨보세요.</div>`}`;
+    : `<div class="empty"><span class="em">${logType === 'observe' ? '👀' : '💬'}</span>${empty}<br>위 버튼으로 첫 기록을 남겨보세요.</div>`}`;
 }
 
 // ── 화면 ────────────────────────────────────────────────────
@@ -706,10 +800,10 @@ function render(){
     ${headerHtml({ title:'💬 상담', teacher:t, user:ctx.user, student:ctx.student })}
     <div class="wrap">
       <div class="page-title">상담</div>
-      <div class="page-sub">${t ? '상담 시간을 열고, 나눈 이야기를 기록합니다.' : '선생님과 이야기 나눌 시간을 골라 신청하세요.'}</div>
+      <div class="page-sub">${t ? '상담 시간을 열고, 나눈 이야기와 지켜본 모습을 기록합니다.' : '선생님과 이야기 나눌 시간을 골라 신청하세요.'}</div>
       ${t ? `<div class="tabs">
         <button class="tab${tab === 'apply' ? ' on' : ''}" data-tab="apply">상담 신청 관리</button>
-        <button class="tab${tab === 'log' ? ' on' : ''}" data-tab="log">상담 기록</button>
+        <button class="tab${tab === 'log' ? ' on' : ''}" data-tab="log">상담·관찰 기록</button>
       </div>` : ''}
       ${(!t || tab === 'apply') ? applyHtml() : logsHtml()}
     </div>`);
@@ -754,8 +848,13 @@ function render(){
   });
 
   on('#bNewLog', 'click', () => openLogForm(null));
+  on('#bNewObs', 'click', () => openObsForm(null));
   on('#fStu', 'change', e => { logFilter = e.target.value; render(); });
-  $$('[data-edit]').forEach(b => b.onclick = () => openLogForm(logs.find(l => l.id === b.dataset.edit)));
+  $$('[data-ltype]').forEach(b => b.onclick = () => { logType = b.dataset.ltype; render(); });
+  $$('[data-edit]').forEach(b => b.onclick = () => {
+    const l = logs.find(x => x.id === b.dataset.edit);
+    if(isObs(l)) openObsForm(l); else openLogForm(l);
+  });
 }
 
 const repaint = () => { if(!document.querySelector('.modal-bg')) render(); };
