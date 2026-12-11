@@ -79,6 +79,15 @@ function doPost(e) {
     // 지금 쓸 수 있는 모델과 고른 순서를 그대로 보여 줍니다 (설정 확인용)
     if (body.action === 'models') return json(modelReport(key, props, body.refresh === true));
 
+    // 선생님이 고친 자리에서 글쓰기 지침 뽑기
+    if (body.action === 'rules') {
+      var pairs = body.pairs || [];
+      if (!pairs.length)
+        return json({ ok: false, error: '고쳐서 저장한 글이 아직 없습니다. 초안을 만들어 고치고 저장한 뒤에 다시 눌러주세요.' });
+      var r = generate(key, props, buildRulesPrompt(body), 0.4);
+      return json({ ok: true, text: r.text, model: r.model });
+    }
+
     var items = body.items || [];
     if (!items.length) return json({ ok: false, error: '보낼 자료가 없습니다.' });
 
@@ -157,6 +166,32 @@ function hasCommon(items) {
   return (items || []).some(function (it) { return !personal(it); });
 }
 
+/** 선생님이 고친 자리에서 "다음부터 이렇게 써라" 를 뽑아내는 프롬프트 */
+function buildRulesPrompt(b) {
+  var pairs = b.pairs || [];
+  var lines = [];
+  lines.push('당신은 대한민국 중·고등학교 담임교사의 생활기록부 작성을 돕는 조수입니다.');
+  lines.push('아래에는 AI 가 만든 초안과, 그것을 담임교사가 고쳐서 확정한 글이 짝으로 있습니다.');
+  lines.push('교사가 무엇을 어떻게 고쳤는지 살펴, 다음부터 초안을 쓸 때 지킬 지침을 뽑아 주세요.');
+  lines.push('');
+  lines.push('[뽑는 방법]');
+  lines.push('- 쓰는 방식만 봅니다. 어떤 학생이 무엇을 했는지 같은 내용·사실은 지침에 넣지 않습니다.');
+  lines.push('- 말투, 종결 어미, 문장의 길이와 수, 글의 짜임, 즐겨 쓰거나 지우는 낱말·표현, 분량 감각을 봅니다.');
+  lines.push('- 한 번만 나온 고침은 버리고, 여러 짝에서 되풀이되는 것만 지침으로 삼습니다.');
+  lines.push('- 각 줄은 "- " 로 시작하는 한 문장으로 쓰고, 모두 6줄에서 10줄 사이로 맞춥니다.');
+  lines.push('- 지침 줄만 출력합니다. 머리말, 번호, 설명, 따옴표를 붙이지 않습니다.');
+  lines.push('- 되풀이되는 고침이 없어 뽑을 것이 없으면 "- (아직 뽑을 만한 규칙이 없습니다)" 한 줄만 출력합니다.');
+  pairs.forEach(function (p, i) {
+    lines.push('');
+    lines.push('=== ' + (i + 1) + '번째 짝 [' + (p.area || '') + '] ===');
+    lines.push('[AI 초안]');
+    lines.push(String(p.ai || ''));
+    lines.push('[교사가 고쳐 확정한 글]');
+    lines.push(String(p.text || ''));
+  });
+  return lines.join('\n');
+}
+
 function buildPrompt(b) {
   var area = b.area || '종합';
   var chars = b.chars || 500;
@@ -214,6 +249,28 @@ function buildPrompt(b) {
       + '그 자료는 이 학생 개인 기록이 없다는 뜻이므로, 활동 내용과 참여한 사실까지만 쓰고 '
       + '그 학생이 맡은 역할·태도·변화는 지어내지 않습니다.');
   lines.push('- 결과물은 본문만 출력합니다. 제목, 머리말, 따옴표, 설명을 붙이지 않습니다.');
+
+  // 선생님이 고친 글에서 뽑았거나 직접 적어 둔 지침. 위 기본 지침보다 앞세웁니다.
+  var memo = String(b.memo || '').trim();
+  if (memo) {
+    lines.push('');
+    lines.push('[이 선생님이 쓰는 방식 — 위 지침과 어긋나면 이쪽을 따릅니다]');
+    lines.push(memo);
+  }
+
+  // 선생님이 본보기로 골라 둔 글. 문체만 따르고 내용은 가져오면 안 됩니다.
+  var samples = b.samples || [];
+  if (samples.length) {
+    lines.push('');
+    lines.push('[본보기 — 이 선생님이 마무리한 ' + area + ' 글입니다]');
+    lines.push('말투, 종결 어미, 문장 길이와 수, 글의 짜임만 본보기로 삼습니다. '
+      + '여기 적힌 활동·사실·표현을 지금 학생의 글로 옮겨 오면 안 됩니다.');
+    samples.forEach(function (t, i) {
+      lines.push('');
+      lines.push('본보기 ' + (i + 1) + ') ' + t);
+    });
+  }
+
   lines.push('');
   lines.push('[자료]');
 
