@@ -61,9 +61,18 @@ async function callScript(payload){
  *   items  [{ kind, title, date, text }]
  */
 export async function generateDraft({ area, number, chars = 500, bytes = 0, tone = '담백한 관찰 기록체',
-                                      items = [], vary = false, variant = 0, career = '' }){
+                                      items = [], vary = false, variant = 0, career = '',
+                                      memo = '', samples = [] }){
   if(!items.length) throw new Error('초안에 쓸 자료가 없습니다. 먼저 행사 기록이나 상담 기록을 남겨주세요.');
-  const data = await callScript({ area, number, chars, bytes, tone, items, vary, variant, career });
+  const data = await callScript({ area, number, chars, bytes, tone, items, vary, variant, career, memo, samples });
+  lastModel = data.model || '';
+  return String(data.text || '').trim();
+}
+
+/** 선생님이 고친 자리에서 "다음부터 이렇게" 를 뽑아 옵니다. pairs = [{ area, ai, text }] */
+export async function extractRules(pairs = []){
+  if(!pairs.length) throw new Error('고쳐서 저장한 글이 아직 없습니다.');
+  const data = await callScript({ action:'rules', pairs });
   lastModel = data.model || '';
   return String(data.text || '').trim();
 }

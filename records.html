@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>생기부 자료 · 학급 관리 시스템</title>
-<meta name="version" content="v261211.0927">
+<meta name="version" content="v261211.0936">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .layout{display:grid;grid-template-columns:212px 1fr;gap:18px;align-items:start;}
@@ -43,11 +43,11 @@
 <script type="module">
 import { boot, doSignOut } from './assets/auth.js';
 import { getDoc, getDocs, setDoc, query, where, eventsCol, evRecRef, evNoteRef,
-         logsCol, draftRef, draftsCol, studentRef, loadStudents, nowIso, saveErr } from './assets/db.js';
+         logsCol, draftRef, draftsCol, draftCfgRef, studentRef, loadStudents, nowIso, saveErr } from './assets/db.js';
 import { downloadCsv, downloadXlsx } from './assets/export.js';
-import { generateDraft, draftModel } from './assets/ai.js';
+import { generateDraft, extractRules, draftModel } from './assets/ai.js';
 import { AI_READY } from './assets/config.js';
-import { setApp, esc, headerHtml, bindHeader, showToast, confirmBox, copyText,
+import { setApp, esc, headerHtml, bindHeader, showToast, confirmBox, copyText, openModal, closeModal,
          loadingHtml, fmtDateFull, dotDate, byteLen, $, $$, on } from './assets/ui.js';
 
 const TABS = ['자율','진로','종합'];
@@ -68,6 +68,164 @@ let bulkBytes = { ...DEFAULT_BYTES };   // 영역마다 따로 기억합니다
 let bulkCommon = true;   // 개인 기록이 없는 학생에게도 행사 설명을 반영할지
 let quotaWait = 900;     // 한 명과 다음 한 명 사이 쉬는 시간 (한도에 걸리면 늘립니다)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ── 글쓰기 지침 · 본보기 ────────────────────────────────────
+// 선생님이 고친 글을 다음 초안에 되먹이는 두 갈래입니다.
+//  (1) 본보기 — 마무리한 글 몇 편을 문체 견본으로 함께 보냅니다.
+//  (2) 지침  — AI 원문과 고쳐 저장한 글을 짝지어, 무엇을 고쳤는지 규칙으로 뽑아 둡니다.
+let cfg = { memo:'' };          // 모든 초안 생성에 붙는 글쓰기 지침
+let allDrafts = null;           // 저장된 초안 전체 (본보기·고친 짝을 찾으려고 들고 있습니다)
+let aiOrigin = {};              // 이번에 AI 가 내놓은 원문 (영역별) — 저장할 때 같이 남깁니다
+const SAMPLE_MAX = 3, PAIR_MAX = 8, CUT = 900;
+
+async function loadDrafts(force){
+  if(allDrafts && !force) return allDrafts;
+  allDrafts = {};
+  try{ (await getDocs(draftsCol())).docs.forEach(d => { allDrafts[d.id] = d.data(); }); }
+  catch(e){ console.warn(e); }
+  return allDrafts;
+}
+
+/** 같은 영역에서 본보기로 표시해 둔 글 (지금 학생 것은 빼고) */
+function samplesFor(area, exceptSid){
+  const out = [];
+  for(const [sid, d] of Object.entries(allDrafts || {})){
+    if(sid === exceptSid) continue;
+    const a = d?.[area];
+    if(a?.sample && a.text) out.push(String(a.text).slice(0, CUT));
+    if(out.length >= SAMPLE_MAX) break;
+  }
+  return out;
+}
+
+/** AI 원문과 선생님이 고쳐 저장한 글이 다른 짝들 — 최근 것부터 */
+function editPairs(){
+  const out = [];
+  for(const d of Object.values(allDrafts || {})){
+    for(const area of TABS){
+      const a = d?.[area];
+      if(!a?.ai || !a?.text) continue;
+      if(String(a.ai).trim() === String(a.text).trim()) continue;
+      out.push({ area, ai:String(a.ai).slice(0, CUT), text:String(a.text).slice(0, CUT), at:a.updatedAt || '' });
+    }
+  }
+  return out.sort((x,y) => (y.at || '').localeCompare(x.at || '')).slice(0, PAIR_MAX);
+}
+
+/** 본보기로 표시해 둔 글 목록 (지침 창에 보여 줍니다) */
+function sampleList(){
+  const out = [];
+  for(const [sid, d] of Object.entries(allDrafts || {})){
+    for(const area of TABS){
+      const a = d?.[area];
+      if(a?.sample && a.text){
+        const s = students.find(x => x.id === sid);
+        out.push({ sid, area, who: s ? `${s.number}번 ${s.name}` : '(지운 학생)', head: String(a.text).slice(0, 60) });
+      }
+    }
+  }
+  return out;
+}
+
+function guideHtml(){
+  const pairs = editPairs(), list = sampleList();
+  return `
+    <div class="modal-title">✎ 글쓰기 지침</div>
+    <div class="modal-sub">선생님이 고친 글을 다음 초안에 되먹입니다. 여기 적힌 지침은 <b>모든 영역</b>의
+      초안 생성에 그대로 붙고, 기본 지침과 어긋나면 이쪽이 앞섭니다.</div>
+
+    <label class="field">지침</label>
+    <textarea id="gMemo" style="min-height:190px" placeholder="예)
+- 첫 문장은 활동 이름으로 시작하지 말 것
+- '적극적으로', '열심히' 같은 말은 쓰지 말 것
+- 문장은 세 개를 넘기지 말 것">${esc(cfg.memo || '')}</textarea>
+    <div class="row" style="margin-top:10px">
+      <button class="btn btn-ghost btn-sm" id="gPull"${pairs.length ? '' : ' disabled'}>
+        ✨ 고친 내용에서 뽑기${pairs.length ? ` (${pairs.length}쌍)` : ' (고친 글 없음)'}</button>
+      <span class="tiny dim" id="gMsg" style="align-self:center"></span>
+      <div class="grow"></div>
+      <button class="btn btn-primary btn-sm" id="gSave">저장</button>
+    </div>
+    <div class="tiny dim" style="margin-top:8px;line-height:1.75">
+      AI 원문과 선생님이 고쳐 저장한 글을 짝지어 무엇을 고쳤는지 규칙으로 뽑아 옵니다(최대 ${PAIR_MAX}쌍).
+      뽑아 온 글은 여기 그대로 들어오니, <b>읽고 고친 뒤 [저장]</b> 을 눌러주세요. 저장해야 쓰입니다.
+    </div>
+
+    <div class="section-title">본보기 글 ${list.length ? `(${list.length}편)` : ''}</div>
+    ${list.length ? list.map(x => `<div class="src" style="margin-bottom:6px">
+        <div class="src-head">
+          <span class="pill pill-info">${x.area}</span>
+          <b style="font-size:13px">${esc(x.who)}</b>
+          <div class="grow"></div>
+          <button class="btn btn-ghost btn-sm" data-unsample="${x.sid}|${x.area}">본보기 해제</button>
+        </div>
+        <div class="tiny dim">${esc(x.head)}…</div>
+      </div>`).join('')
+      : `<div class="tiny dim" style="line-height:1.75">아직 없습니다. 초안을 마무리한 뒤 초안 칸 아래
+         <b>본보기</b> 에 체크해 두면, 같은 영역 초안을 쓸 때 그 글의 <b>문체·짜임만</b> 따라 씁니다
+         (최대 ${SAMPLE_MAX}편, 내용은 가져오지 않습니다).</div>`}
+
+    <div class="modal-acts"><button class="btn btn-ghost" id="gClose">닫기</button></div>`;
+}
+
+async function openGuide(){
+  await loadDrafts(true);
+  openModal(guideHtml(), { wide:true });
+  bindGuide();
+}
+
+function bindGuide(){
+  $('#gClose').onclick = closeModal;
+  $('#gSave').onclick = async () => {
+    const v = ($('#gMemo').value || '').trim();
+    try{
+      await setDoc(draftCfgRef(), { memo:v, updatedAt:nowIso() }, { merge:true });
+      cfg.memo = v;
+      showToast(v ? '글쓰기 지침을 저장했습니다 ✓ 다음 초안부터 쓰입니다.' : '글쓰기 지침을 비웠습니다 ✓', 3600);
+    }catch(e){ showToast(saveErr(e)); }
+  };
+  $('#gPull').onclick = async e => {
+    const b = e.currentTarget, msg = $('#gMsg');
+    b.disabled = true; msg.textContent = '고친 자리를 읽는 중...';
+    try{
+      const text = await extractRules(editPairs());
+      const ta = $('#gMemo');
+      ta.value = ta.value.trim() ? ta.value.trim() + '\n' + text : text;
+      msg.textContent = `뽑았습니다${draftModel() ? ` (${draftModel()})` : ''}. 읽고 고친 뒤 [저장]을 누르세요.`;
+    }catch(err){
+      msg.textContent = '';
+      showToast(err.message || '뽑지 못했습니다.', 5200);
+    }
+    b.disabled = false;
+  };
+  $$('[data-unsample]').forEach(b => b.onclick = async () => {
+    const [sid, area] = b.dataset.unsample.split('|');
+    try{
+      await setDoc(draftRef(sid), { [area]: { sample:false } }, { merge:true });
+      if(cur?.id === sid && draft[area]) draft[area].sample = false;
+      await loadDrafts(true);
+      const keep = $('#gMemo').value;             // 적던 지침은 그대로 둡니다
+      openModal(guideHtml(), { wide:true }); bindGuide();
+      $('#gMemo').value = keep;
+      showToast('본보기에서 뺐습니다 ✓');
+    }catch(e){ showToast(saveErr(e)); }
+  });
+}
+
+/** 지금 보고 있는 초안을 본보기로 표시/해제 */
+async function toggleSample(on){
+  if(on && !(draft[tab]?.text || '').trim()){
+    showToast('먼저 [저장]을 눌러 글을 남긴 뒤에 본보기로 표시해주세요.', 3600);
+    const c = $('#dSample'); if(c) c.checked = false;
+    return;
+  }
+  try{
+    await setDoc(draftRef(cur.id), { [tab]: { sample:on } }, { merge:true });
+    draft[tab] = { ...(draft[tab] || {}), sample:on };
+    allDrafts = null;
+    showToast(on ? '본보기로 표시했습니다 ✓ 같은 영역 초안을 쓸 때 문체를 참고합니다.' : '본보기에서 뺐습니다 ✓', 3600);
+  }catch(e){ showToast(saveErr(e)); }
+}
 
 // ── 자료 모으기 ─────────────────────────────────────────────
 async function gather(sid){
@@ -143,9 +301,11 @@ async function makeDraft(){
   const area = tab;
   drafting = true; render();
   try{
+    await loadDrafts();
     const text = await generateDraft({
       area, bytes, chars: Math.round(bytes / 3), tone, number: cur.number,
       career: area === '진로' ? (cur.careerHope || '') : '',
+      memo: cfg.memo, samples: samplesFor(area, cur.id),
       // 개인 기록 없이 학급 공통 자료만 있으면 학생마다 문장 짜임을 달리합니다.
       vary: items.every(i => i.common), variant: cur.number,
       items: items.map(i => ({
@@ -153,6 +313,7 @@ async function makeDraft(){
         student: i.student, teacher: i.teacher, keywords: i.keywords,
       })),
     });
+    aiOrigin[area] = text;      // 선생님이 어디를 고쳤는지 보려고 원문을 들고 있습니다
     drafting = false; render();
     const ta = $('#dText');
     if(ta){ ta.value = text; updateCount(); }
@@ -169,8 +330,10 @@ async function saveDraftOf(sid, area, text, srcTitles){
   try{ const d = await getDoc(draftRef(sid)); prev = d.exists() ? (d.data()[area]?.text || '') : ''; }
   catch(e){ console.warn(e); }
   await setDoc(draftRef(sid),
-    { [area]: { text, chars:text.length, bytes:byteLen(text), updatedAt:nowIso(), prev, sources:srcTitles } },
+    { [area]: { text, chars:text.length, bytes:byteLen(text), updatedAt:nowIso(), prev,
+                ai:text, sources:srcTitles } },   // 일괄 생성 글은 AI 원문 그대로입니다
     { merge:true });
+  allDrafts = null;
   return prev;
 }
 
@@ -178,11 +341,14 @@ async function saveDraft(){
   const text = $('#dText').value.trim();
   const prev = draft[tab]?.text || '';
   try{
+    // AI 원문을 함께 남겨 둡니다. 나중에 '고친 내용에서 지침 뽑기' 가 이 짝을 봅니다.
+    const ai = aiOrigin[tab] || draft[tab]?.ai || '';
     await setDoc(draftRef(cur.id), {
-      [tab]: { text, chars:text.length, bytes:byteLen(text), updatedAt:nowIso(), prev,
+      [tab]: { text, chars:text.length, bytes:byteLen(text), updatedAt:nowIso(), prev, ai,
                sources: chosen().map(s => s.title) },
     }, { merge:true });
-    draft[tab] = { text, prev, bytes: byteLen(text) };
+    draft[tab] = { ...(draft[tab] || {}), text, prev, ai, bytes: byteLen(text) };
+    allDrafts = null;
     showToast('저장했습니다 ✓');
   }catch(e){ showToast(saveErr(e)); }
 }
@@ -297,6 +463,7 @@ async function runBulk(){
               now:'', errs:[], multi: areas.length > 1 };
   // 이번에 쓴 글들 — 서로 닮았는지 보려고 영역마다 따로 들고 있습니다.
   const made = {}; TABS.forEach(t => { made[t] = []; });
+  await loadDrafts(true);      // 본보기를 한 번만 읽어 둡니다
   paintPick();
   let first = true;
 
@@ -336,6 +503,7 @@ async function runBulk(){
           const payload = {
             area, bytes, chars: Math.round(bytes / 3), tone, number: s.number,
             career: area === '진로' ? (s.careerHope || '') : '',
+            memo: cfg.memo, samples: samplesFor(area, s.id),
             items: items.map(x => ({ kind:x.kind, title:x.title, date:x.date, desc:x.desc, label:x.label || '',
                                      student:x.student, teacher:x.teacher, keywords:x.keywords })),
             vary: common, variant: s.number,
@@ -532,6 +700,8 @@ function rightHtml(){
       <div class="row-between" style="margin-top:10px">
         <span class="cc" id="dCount">—</span>
         <div class="row">
+          <label class="check btn-sm" style="padding:4px 9px" title="이 글의 문체를 다음 초안의 본보기로 씁니다">
+            <input type="checkbox" id="dSample" ${d.sample ? 'checked' : ''}> 본보기</label>
           ${d.prev ? '<button class="btn btn-ghost btn-sm" id="bRevert">이전 초안으로</button>' : ''}
           <button class="btn btn-ghost btn-sm" id="bCopyD">복사</button>
           <button class="btn btn-primary btn-sm" id="bSaveD">저장</button>
@@ -558,6 +728,7 @@ function render(){
         </div>
         <div style="flex:none;text-align:right">
           <div class="row" style="justify-content:flex-end">
+            <button class="btn btn-ghost btn-sm" id="bGuide">✎ 글쓰기 지침${cfg.memo ? ' ●' : ''}</button>
             <button class="btn btn-ghost btn-sm" id="bCsv">⬇ CSV</button>
             <button class="btn btn-ghost btn-sm" id="bXlsx">⬇ 엑셀(xlsx)</button>
           </div>
@@ -601,6 +772,8 @@ function render(){
     b.checked ? excluded.delete(b.dataset.src) : excluded.add(b.dataset.src);
     render();
   });
+  on('#bGuide', 'click', openGuide);
+  on('#dSample', 'change', e => toggleSample(e.target.checked));
   on('#bHope', 'click', saveHope);
   on('#bGen', 'click', makeDraft);
   on('#bSaveD', 'click', saveDraft);
@@ -618,6 +791,8 @@ boot({ teacherOnly:true, onReady: async c => {
   students = await loadStudents();
   try{ events = (await getDocs(eventsCol())).docs.map(d => ({ id:d.id, ...d.data() })); }
   catch(e){ events = []; }
+  try{ const d = await getDoc(draftCfgRef()); if(d.exists()) cfg = { memo:'', ...d.data() }; }
+  catch(e){ console.warn(e); }
   render();
 }});
 </script>

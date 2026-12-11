@@ -53,6 +53,7 @@ export const logRef      = id        => D('counselLogs', id);
 // 학급 설정. 지금은 Chat 알림 주소(webhook)만 들어 있습니다.
 // 학급마다 채팅방이 다르니 학급 안에 둡니다. 교사만 읽고 씁니다.
 export const chatCfgRef  = ()        => D('settings', 'chat');
+export const draftCfgRef = ()        => D('settings', 'draft');   // 글쓰기 지침 (교사 전용)
 export const schedCol    = ()        => C('schedule');
 export const schedRef    = id        => D('schedule', id);
 // 도우미(쓰기 권한을 받은 학생). 문서 id 는 그 학생의 로그인 uid 입니다.
