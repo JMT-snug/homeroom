@@ -4,13 +4,20 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>학교 행사 · 학급 관리 시스템</title>
-<meta name="version" content="v261211.0936">
+<meta name="version" content="v261211.0944">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .ev{display:block;text-decoration:none;color:inherit;background:var(--surface);border:1px solid var(--border);
   border-radius:16px;padding:18px 20px;margin-bottom:11px;cursor:pointer;transition:all .18s;}
 .ev:hover{border-color:var(--glow);background:var(--surface2);}
 .ev-head{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:6px;}
+.tbl tr.absent td{opacity:.42;}
+.tbl tr.absent td:first-child,.tbl tr.absent td:nth-child(2){opacity:1;}
+.abs-cb{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;cursor:pointer;user-select:none;
+  white-space:nowrap;padding:3px 7px;border:1px solid var(--border);border-radius:7px;color:var(--muted);}
+.abs-cb:hover{border-color:var(--glow);}
+.abs-cb.on{background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.45);color:#FCA5A5;}
+.abs-cb input{width:14px;height:14px;accent-color:#F87171;cursor:pointer;}
 .ev-title{font-family:'Gmarket Sans',sans-serif;font-size:17px;font-weight:700;}
 .area-자율{background:rgba(129,140,248,.18);color:#C7D2FE;}
 .area-진로{background:rgba(45,212,191,.16);color:#99F6E4;}
@@ -253,6 +260,8 @@ function openRecord(st){
         <div class="ans">${esc(legacy)}</div></div>` : ''}`
     : `<label class="field">학생 소감</label>
     <textarea id="rText" style="min-height:120px" placeholder="학생이 직접 쓰거나, 선생님이 대신 적을 수 있습니다.">${esc(r.text || '')}</textarea>`}
+    <label class="abs-cb${n.absent ? ' on' : ''}" id="rAbsL" style="margin:2px 0 10px">
+      <input type="checkbox" id="rAbs" ${n.absent ? 'checked' : ''}> 이 행사에 오지 않았습니다 (결석)</label>
     <div style="margin-top:12px"><label class="field">교사 관찰 <span class="dim">(학생에게 보이지 않습니다)</span></label>
       <textarea id="nText" style="min-height:120px" placeholder="활동 중 보인 모습, 역할, 변화 등">${esc(n.text || '')}</textarea></div>
     <div style="margin-top:10px"><label class="field">키워드 <span class="dim">(쉼표로 구분 · 생기부 초안의 힌트)</span></label>
@@ -271,12 +280,22 @@ function openRecord(st){
     const keywords = $('#nKey').value.split(',').map(x => x.trim()).filter(Boolean);
     try{
       await setDoc(evRecRef(cur.id, st.id), { uid: st.uid || null, ...rec, updatedAt: nowIso() }, { merge:true });
-      await setDoc(evNoteRef(cur.id, st.id), { text:nText, keywords, updatedAt: nowIso() }, { merge:true });
+      const absent = !!$('#rAbs').checked;
+      await setDoc(evNoteRef(cur.id, st.id), { text:nText, keywords, absent, updatedAt: nowIso() }, { merge:true });
       recs[st.id] = { ...(recs[st.id] || {}), ...rec };
-      notes[st.id] = { text:nText, keywords };
+      notes[st.id] = { text:nText, keywords, absent };
       closeModal(); render(); showToast('저장했습니다 ✓');
     }catch(e){ showToast(saveErr(e)); }
   };
+}
+
+/** 이 행사에 오지 않은 학생으로 표시합니다. 교사만 보는 곳(teacherNotes)에 둡니다. */
+async function setAbsent(sid, on){
+  try{
+    await setDoc(evNoteRef(cur.id, sid), { absent:on, updatedAt:nowIso() }, { merge:true });
+    notes[sid] = { ...(notes[sid] || {}), absent:on };
+    render();
+  }catch(e){ showToast(saveErr(e)); }
 }
 
 async function saveMyRecord(){
@@ -319,13 +338,19 @@ function listHtml(){
 
 function detailTeacherHtml(){
   const form = formOf(cur);
-  const rows = students.filter(s => !onlyEmpty || !(recs[s.id]?.text || notes[s.id]?.text));
-  const filled = students.filter(s => recs[s.id]?.text || notes[s.id]?.text).length;
-  const pct = students.length ? Math.round(filled / students.length * 100) : 0;
+  const absent = s => !!notes[s.id]?.absent;
+  const wrote  = s => !!(recs[s.id]?.text || notes[s.id]?.text);
+  // 결석한 학생은 쓸 기록이 없으므로 '기록한 학생' 세는 데서 뺍니다.
+  const came = students.filter(s => !absent(s));
+  const rows = students.filter(s => !onlyEmpty || absent(s) || !wrote(s));
+  const filled = came.filter(wrote).length;
+  const nAbs = students.length - came.length;
+  const pct = came.length ? Math.round(filled / came.length * 100) : 0;
   return `
     <div class="panel" style="margin-bottom:14px">
       <div class="row-between">
-        <div class="small muted">기록한 학생 <b style="color:var(--text)">${filled}</b> / ${students.length}명
+        <div class="small muted">기록한 학생 <b style="color:var(--text)">${filled}</b> / ${came.length}명${
+            nAbs ? ` <span style="color:#FCA5A5">· 결석 ${nAbs}명</span>` : ''}
           <div class="bar" style="width:200px"><i style="width:${pct}%"></i></div></div>
         <div class="row">
           <label class="check${onlyEmpty ? ' on' : ''}" id="oeL"><input type="checkbox" id="oe" ${onlyEmpty ? 'checked' : ''}> 미작성만 보기</label>
@@ -338,17 +363,23 @@ function detailTeacherHtml(){
             <div class="row" style="margin-top:7px;gap:6px">${form.map((f, i) =>
               `<span class="pill pill-info">${i + 1}. ${esc(f.label)}</span>`).join('')}</div></div>`
         : '<div class="tiny dim">소감문 양식이 없어 학생은 소감을 한 칸에 자유롭게 씁니다. [행사 수정] 에서 항목을 만들 수 있습니다.</div>'}
+      <div class="tiny dim" style="margin-top:9px;line-height:1.75">
+        오지 않은 학생은 <b>결석</b> 에 체크해 두세요. 그 학생의 생기부 자료에서 이 행사가 통째로 빠집니다
+        (행사 설명도 들어가지 않습니다). 결석 표시는 학생에게 보이지 않습니다.</div>
     </div>
     <div class="panel" style="padding:4px 4px 0">
       <table class="tbl">
-        <tr><th style="width:120px">학생</th><th>학생 소감</th><th>교사 관찰 · 키워드</th><th style="width:70px"></th></tr>
-        ${rows.map(s => `<tr>
+        <tr><th style="width:120px">학생</th><th style="width:88px">출결</th><th>학생 소감</th>
+          <th>교사 관찰 · 키워드</th><th style="width:70px"></th></tr>
+        ${rows.map(s => `<tr${absent(s) ? ' class="absent"' : ''}>
           <td class="num">${s.number}번 <span style="color:var(--text)">${esc(s.name)}</span></td>
+          <td><label class="abs-cb${absent(s) ? ' on' : ''}">
+            <input type="checkbox" data-abs="${s.id}" ${absent(s) ? 'checked' : ''}> 결석</label></td>
           <td><div class="rec-cell">${esc(recs[s.id]?.text || '') || '<span class="dim">—</span>'}</div></td>
           <td><div class="rec-cell">${esc(notes[s.id]?.text || '') || '<span class="dim">—</span>'}</div>
             ${(notes[s.id]?.keywords || []).length ? `<div style="margin-top:5px">${notes[s.id].keywords.map(k => `<span class="pill pill-info" style="margin-right:4px">${esc(k)}</span>`).join('')}</div>` : ''}</td>
           <td style="text-align:right"><button class="btn btn-ghost btn-sm" data-rec="${s.id}">쓰기</button></td>
-        </tr>`).join('') || '<tr><td colspan="4"><div class="empty small">모든 학생의 기록이 있습니다 ✓</div></td></tr>'}
+        </tr>`).join('') || '<tr><td colspan="5"><div class="empty small">모든 학생의 기록이 있습니다 ✓</div></td></tr>'}
       </table>
     </div>`;
 }
@@ -430,6 +461,7 @@ function render(){
   on('#bSaveMine', 'click', saveMyRecord);
   $$('[data-ev]').forEach(b => b.onclick = () => openEvent(b.dataset.ev));
   $$('[data-rec]').forEach(b => b.onclick = () => openRecord(students.find(s => s.id === b.dataset.rec)));
+  $$('[data-abs]').forEach(c => c.onchange = () => setAbsent(c.dataset.abs, c.checked));
 }
 
 boot({ onReady: async c => {
