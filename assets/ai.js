@@ -61,9 +61,9 @@ async function callScript(payload){
  *   items  [{ kind, title, date, text }]
  */
 export async function generateDraft({ area, number, chars = 500, bytes = 0, tone = '담백한 관찰 기록체',
-                                      items = [], vary = false, variant = 0 }){
+                                      items = [], vary = false, variant = 0, career = '' }){
   if(!items.length) throw new Error('초안에 쓸 자료가 없습니다. 먼저 행사 기록이나 상담 기록을 남겨주세요.');
-  const data = await callScript({ area, number, chars, bytes, tone, items, vary, variant });
+  const data = await callScript({ area, number, chars, bytes, tone, items, vary, variant, career });
   lastModel = data.model || '';
   return String(data.text || '').trim();
 }
