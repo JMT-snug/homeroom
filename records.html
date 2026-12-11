@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>생기부 자료 · 학급 관리 시스템</title>
-<meta name="version" content="v261211.0936">
+<meta name="version" content="v261211.0944">
 <link rel="stylesheet" href="assets/app.css">
 <style>
 .layout{display:grid;grid-template-columns:212px 1fr;gap:18px;align-items:start;}
@@ -236,6 +236,8 @@ async function gather(sid){
     let r = null, n = null;
     try{ const d = await getDoc(evRecRef(ev.id, sid));  if(d.exists()) r = d.data(); }catch{}
     try{ const d = await getDoc(evNoteRef(ev.id, sid)); if(d.exists()) n = d.data(); }catch{}
+    // 결석한 행사는 통째로 뺍니다. 가지 않은 활동이 '참여함' 으로 적히면 안 됩니다.
+    if(n?.absent) continue;
     const text = [r?.text, n?.text].filter(Boolean).join('\n');
     const kw = n?.keywords || [];
     const desc = ev.description || '';
