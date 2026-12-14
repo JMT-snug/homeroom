@@ -51,8 +51,19 @@ export function openModal(innerHtml, { large = false, wide = false } = {}){
 }
 export function confirmBox({ title, message = '', okLabel = '확인', danger = false }){
   return new Promise(resolve => {
+    // 버튼을 눌러도 closeModal() 이 'modal:closed' 를 보냅니다. 그래서 먼저 답을 정해
+    // 두고 닫아야 합니다. 닫기 신호로 답이 덮어써지면 '확인' 이 '취소' 가 돼 버립니다.
+    let answered = false;
+    const finish = v => {
+      if(answered) return;            // 먼저 정해진 답만 씁니다
+      answered = true;
+      document.removeEventListener('modal:closed', onClosed);
+      resolve(v);
+    };
     // ✕ 로 닫으면 '취소' 와 같게 봅니다 (답을 기다리던 쪽이 멈춰 있지 않도록).
-    document.addEventListener('modal:closed', () => resolve(false), { once:true });
+    const onClosed = () => finish(false);
+    document.addEventListener('modal:closed', onClosed);
+
     openModal(`
       <div class="modal-title">${esc(title)}</div>
       <div class="modal-sub">${message}</div>
@@ -60,8 +71,8 @@ export function confirmBox({ title, message = '', okLabel = '확인', danger = f
         <button class="btn btn-ghost" id="cbNo">취소</button>
         <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="cbYes">${esc(okLabel)}</button>
       </div>`);
-    document.getElementById('cbNo').onclick  = () => { closeModal(); resolve(false); };
-    document.getElementById('cbYes').onclick = () => { closeModal(); resolve(true); };
+    document.getElementById('cbNo').onclick  = () => { finish(false); closeModal(); };
+    document.getElementById('cbYes').onclick = () => { finish(true);  closeModal(); };
   });
 }
 
