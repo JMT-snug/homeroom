@@ -158,6 +158,15 @@ function areaGuide(area) {
     + '균형 있게 씁니다. 행사를 하나씩 나열하는 칸이 아니라, 여러 자리에서 거듭 보인 모습을 묶어 적는 칸입니다.';
 }
 
+/** 행사 영역 '일반' 은 화면에서 '학급 행사' 로 부릅니다. 프롬프트에도 그 이름으로 보입니다. */
+function kindName(kind) {
+  return kind === '일반' ? '학급 행사' : (kind || '');
+}
+/** 자율·진로 영역의 행사 자료인지. 종합에서는 그 활동 내용을 쓰지 않습니다. */
+function areaEvent(it) {
+  return it.kind === '자율' || it.kind === '진로';
+}
+
 /** 이 학생 개인의 기록(소감·관찰·키워드)이 있는 자료인지 */
 function personal(it) {
   return !!(it.student || it.teacher || (it.keywords && it.keywords.length));
@@ -165,9 +174,12 @@ function personal(it) {
 function hasCommon(items) {
   return (items || []).some(function (it) { return !personal(it); });
 }
-/** 활동 설명이 달린 자료가 하나라도 있는지. 설명을 바탕으로 쓰라고 이를 때만 씁니다. */
-function hasDesc(items) {
-  return (items || []).some(function (it) { return !!it.desc; });
+/** 활동 설명이 달린 자료가 하나라도 있는지. 설명을 바탕으로 쓰라고 이를 때만 씁니다.
+ *  종합에서는 자율·진로 행사의 설명을 쓰지 않으므로 학급 행사 등 나머지만 셉니다. */
+function hasDesc(items, area) {
+  return (items || []).some(function (it) {
+    return !!it.desc && !(area === '종합' && areaEvent(it));
+  });
 }
 
 /** 선생님이 고친 자리에서 "다음부터 이렇게 써라" 를 뽑아내는 프롬프트 */
@@ -229,6 +241,18 @@ function buildPrompt(b) {
       + '그것을 뒷받침하는 쪽으로 글을 엮습니다.');
     lines.push('- 학생이 쓴 소감은 참고만 합니다. 소감에만 있는 다짐·느낌을 사실처럼 옮기지 말고, '
       + '교사가 지켜본 사실과 맞닿는 부분에 한해 씁니다.');
+    // 자율·진로 활동은 그 칸에 이미 구체적으로 적힙니다. 종합에서 또 풀어 쓰면 되풀이가 됩니다.
+    if ((b.items || []).some(areaEvent)) {
+      lines.push('- [자율]·[진로] 자료는 자율활동·진로활동 칸에 이미 따로 적히는 활동입니다. 그 활동에서 '
+        + '무엇을 다루었는지, 무엇을 만들고 발표하고 조사했는지, 어떤 주제·분야였는지 같은 구체적인 내용은 '
+        + '이 칸에 쓰지 않습니다. 그 자리에서 드러난 이 학생의 태도·성품·관계 맺는 방식만 읽어 내어, '
+        + '다른 자료에서 보인 모습과 묶어 씁니다. 예: "모둠 활동에서 맡은 일을 끝까지 해내는 책임감을 보임" 처럼 '
+        + '어떤 활동이었는지 알 수 없게 씁니다.');
+    }
+    if ((b.items || []).some(function (it) { return it.kind === '일반'; })) {
+      lines.push('- [학급 행사] 자료는 학급 안에서 함께한 행사로, 이 칸에만 반영됩니다. 행사 이름과 날짜는 쓰지 '
+        + '않되, 그런 자리에서 이 학생이 어떻게 참여하고 어울렸는지를 학급 생활의 모습으로 녹여 씁니다.');
+    }
   } else {
     lines.push('- 행사를 가리킬 때는 자료에 적힌 이름과 괄호 안 날짜를 한 글자도 바꾸지 말고 그대로 옮겨 적습니다. '
       + '예: 문화체험(2026.12.13), 체험학습(2016.11.12.-13.) 처럼 씁니다.');
@@ -236,7 +260,7 @@ function buildPrompt(b) {
   }
   // 활동 설명은 '무엇을 한 활동인지' 의 바탕입니다. 소감·관찰이 있으면 모델이 그쪽만 보고
   // 활동 자체를 빠뜨리는 일이 있어, 설명을 깔고 그 위에 개인 기록을 얹으라고 따로 이릅니다.
-  if (hasDesc(b.items)) {
+  if (hasDesc(b.items, area)) {
     lines.push('- 각 자료의 "활동 설명" 은 그 활동이 무엇이었는지 알려 주는 바탕입니다. '
       + '"학생 소감" 이나 "교사 관찰" 이 있어도 활동 설명을 빼지 마세요. 무엇을 한 활동인지는 설명에서 '
       + '가져와 적고, 그 위에 이 학생이 거기서 무엇을 했고 어떤 모습을 보였는지를 얹습니다.'
@@ -290,12 +314,17 @@ function buildPrompt(b) {
     lines.push('');
     // label 은 본문에 그대로 쓸 표기입니다 (행사명(날짜)). 상담처럼 표기가 없으면 제목만 씁니다.
     // 종합의견에는 행사명·날짜를 쓰지 않으므로, 괄호 날짜가 붙은 표기를 아예 보여 주지 않습니다.
-    var head = (area === '종합')
-      ? (it.title || '기록')
-      : (it.label || ((it.title || '') + (it.date ? ' (' + it.date + ')' : '')));
-    lines.push((i + 1) + '. [' + (it.kind || '') + '] ' + head
+    // 종합에서 자율·진로 행사는 이름도 설명도 보여 주지 않습니다. 무슨 활동이었는지 모르게 해야
+    // 그 내용을 되풀이하지 않고 학생이 보인 모습만 가져다 씁니다.
+    var hide = (area === '종합') && areaEvent(it);
+    var head = hide
+      ? it.kind + ' 활동 (활동 내용은 쓰지 않고 이 학생의 모습만 참고)'
+      : (area === '종합')
+        ? (it.title || '기록')
+        : (it.label || ((it.title || '') + (it.date ? ' (' + it.date + ')' : '')));
+    lines.push((i + 1) + '. [' + kindName(it.kind) + '] ' + head
       + (personal(it) ? '' : ' — 학급 공통 (이 학생 개인 기록 없음)'));
-    if (it.desc) lines.push('   활동 설명: ' + it.desc);
+    if (it.desc && !hide) lines.push('   활동 설명: ' + it.desc);
     if (it.student) lines.push('   학생 소감' + (area === '종합' ? '(참고용)' : '') + ': ' + it.student);
     if (it.teacher) lines.push('   교사 관찰: ' + it.teacher);
     if (it.keywords && it.keywords.length) lines.push('   키워드: ' + it.keywords.join(', '));
